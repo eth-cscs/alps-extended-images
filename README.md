@@ -199,10 +199,9 @@ Custom app tests may still select a `runner`, defaulting to the selected base's 
 
 ### PR reviews
 
-- The OpenCode workflow reviews same-repository and fork PRs and posts findings as a GitHub comment.
-- Reviews run only after a user with repository write access posts a new `/oc-review` comment in the PR's Conversation tab.
-- The reviewer inspects changes, then writes a tools-disabled final response in the same read-only container; a separate job publishes the review and reports failures through request reactions.
-- See the [review documentation](.github/review/README.md) for trigger rules, trusted code, review history, sandbox permissions, credentials, and image publication.
+- PR reviews use the shared [CSCS reviewer](https://github.com/eth-cscs/cscs-oc-review), called by [`.github/workflows/cscs-review.yml`](.github/workflows/cscs-review.yml).
+- Users with repository write access can request a review by posting `/cscs-review` with optional focus text as a new comment in the PR's Conversation tab.
+- See the [shared reviewer documentation](https://github.com/eth-cscs/cscs-oc-review#request-and-result-behavior) for authorization, retries, configuration, and security boundaries.
 
 ## Manual Builds
 
