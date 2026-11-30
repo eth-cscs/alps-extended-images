@@ -213,10 +213,11 @@ Separate build steps allow layer reuse.
 The image stores inherited package constraints in `/opt/alps/megatron/base-pins.txt`.
 Native Git source pins are stored in `/opt/alps/megatron/source-pins.txt`.
 
-UCCL uses upstream commit `78adb5dce345c1ba5c52c77c6de8e09bcd4fe4cb`.
+UCCL uses upstream commit `fdfd78fc3fc94600e11f992a6e189fd589bc4849`, the `main` HEAD on 2026-11-30.
 This includes [PR #1085](https://github.com/uccl-project/uccl/pull/1085), which keeps the EP D2H handle table in device memory.
 This prevents `combine` faults caused by managed-memory eviction under GPU memory pressure.
 It also includes the EP CXI fixes that serialize CXI resource setup across proxy threads ([PR #1101](https://github.com/uccl-project/uccl/pull/1101), [PR #1109](https://github.com/uccl-project/uccl/pull/1109)) and retry CXI posts that return `FI_EAGAIN` ([PR #1115](https://github.com/uccl-project/uccl/pull/1115)).
+It also includes the EP CXI hybrid MR descriptors ([PR #1137](https://github.com/uccl-project/uccl/pull/1137)), proxy-thread pinning to the NIC's NUMA node ([PR #1139](https://github.com/uccl-project/uccl/pull/1139)), and the EP exit and RDMA scratch-buffer double-free fixes ([PR #1147](https://github.com/uccl-project/uccl/pull/1147), [PR #1168](https://github.com/uccl-project/uccl/pull/1168)).
 The build uses `BUILD_TYPE=all`.
 It also installs the public P2P library and headers, and builds the DeepEP wrapper.
 
