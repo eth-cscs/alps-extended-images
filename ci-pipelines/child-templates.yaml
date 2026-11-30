@@ -94,6 +94,7 @@ include:
       "BASE_IMAGE",
       "NGC_VARIANT_DIR",
       "REMOVE_HPCX_DIRS",
+      "NCCL_VER",
       "BOOST_VER",
       "BOOST_BUILD_JOBS",
       "ALPS_BUILD_JOBS",

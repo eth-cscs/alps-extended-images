@@ -106,12 +106,18 @@ emit_base_script() {
   case "$family" in
     cuda|ngc)
       read -r BASE_IMAGE_REF REMOVE_HPCX_DIRS_B64 DOCKERFILE CANON_IMAGE_REF STABLE_IMAGE_REF < <(ngc_base_refs "$name" "$variant")
-      local remove_hpcx_dirs
-      remove_hpcx_dirs="$(printf '%s' "$REMOVE_HPCX_DIRS_B64" | base64 -d)"
+      local remove_hpcx_dirs nccl_ver
+      if [[ "$REMOVE_HPCX_DIRS_B64" == "__EMPTY__" ]]; then
+        remove_hpcx_dirs=""
+      else
+        remove_hpcx_dirs="$(printf '%s' "$REMOVE_HPCX_DIRS_B64" | base64 -d)"
+      fi
+      nccl_ver="$(ngc_nccl_version "$root/Alps-Images/NGC/${name}-${variant}/profile.env" "$DOCKERFILE")"
       variant_dir="${name}-${variant}"
       image_description="This image extends ${BASE_IMAGE_REF} with a fully-optimized HPC networking stack tailored for the Alps supercomputer."
       family_build_args="  --build-arg NGC_VARIANT_DIR=\"$variant_dir\" \\
   --build-arg REMOVE_HPCX_DIRS=\"$remove_hpcx_dirs\" \\
+  --build-arg NCCL_VER=\"$nccl_ver\" \\
 "
       ;;
     rocm)

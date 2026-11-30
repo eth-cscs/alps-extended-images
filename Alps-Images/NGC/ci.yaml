@@ -16,6 +16,8 @@ variants:
     variant: 25.11.01
   - name: physicsnemo
     variant: "25.11"
+  - name: physicsnemo
+    variant: "26.11"
 tests:
   - name: env
   - name: collectives

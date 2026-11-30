@@ -1,0 +1,20 @@
+# Additional app dependencies; vendor Torch, NumPy, pandas, and CUDA remain pinned.
+# install-python-deps.sh supplies the locally patched compatibility wheels.
+anemoi-datasets==0.5.51
+Cartopy==0.26.0
+xskillscore==0.0.29
+scoringrules==0.12.0
+mlflow==3.18.0
+ecmwf-api-client==1.7.0
+ruff==0.17.6
+
+# Keep Python bindings, COSMO definitions, and native ECMWF libraries compatible.
+# Earthkit 0.x matches Anemoi's current field API and meteodata-lab 0.7.2.
+earthkit-data[covjsonkit]==0.20.0
+earthkit-meteo==0.6.2
+eccodes==2.39.2
+eccodes-cosmo-resources-python==2.38.3.1
+eccodeslib==2.47.3.21
+eckit==2.1.0.21
+eckitlib==2.1.0.21
+odclib==1.6.3.21

@@ -407,6 +407,22 @@ rocm_base_refs() {
     "$base_image_ref" "$dockerfile" "$canon_ref" "$stable_ref"
 }
 
+# Resolve one optional NVIDIA profile override without duplicating the
+# Containerfile default. The CSCS builder forwards allowlisted names verbatim
+# as --build-arg NAME, so always supply a non-empty value rather than relying
+# on an unset (or inherited) runner environment variable.
+ngc_nccl_version() {
+  local profile_file="${1:?profile file required}"
+  local dockerfile="${2:?dockerfile required}"
+  local nccl_ver
+  nccl_ver="$(profile_value "$profile_file" NCCL_VER)" || return 1
+  if [[ -z "$nccl_ver" ]]; then
+    nccl_ver="$(awk '$1 == "ARG" && $2 ~ /^NCCL_VER=/ { sub(/^NCCL_VER=/, "", $2); print $2; exit }' "$dockerfile")"
+  fi
+  [[ -n "$nccl_ver" ]] || { echo "ERROR: no NCCL_VER override or Containerfile default in $dockerfile" >&2; return 1; }
+  printf '%s\n' "$nccl_ver"
+}
+
 # Usage: ngc_base_refs NGC_NAME NGC_TAG
 ngc_base_refs() {
   local ngc_name="${1:?ngc_name required}"   # e.g. pytorch
@@ -573,6 +589,7 @@ write_base_build_env() {
       image_description="This image extends ${base_image_ref} with a fully-optimized HPC networking stack tailored for the Alps supercomputer (legacy HPC-X components might be replaced)."
       family_variant_dir="NGC_VARIANT_DIR=${name}-${variant}"
       family_dotenv="REMOVE_HPCX_DIRS=${remove_hpcx_dirs}"
+      family_dotenv+=$'\n'"NCCL_VER=$(ngc_nccl_version "Alps-Images/NGC/${name}-${variant}/profile.env" "$dockerfile")"
       ;;
     rocm)
       read -r base_image_ref dockerfile canon_image_ref stable_image_ref < <(rocm_base_refs "$name" "$variant")

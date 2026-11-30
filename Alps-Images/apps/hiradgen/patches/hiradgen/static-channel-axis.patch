@@ -1,0 +1,11 @@
+# Preserve the channel axis when a dataset has one static field.
+# The Anemoi layout is (time, channel, ensemble, grid); only ensemble is removed.
+--- a/src/hirad/datasets/anemoi_dataset.py
++++ b/src/hirad/datasets/anemoi_dataset.py
+@@ -198,4 +198,4 @@
+             assert static_dataset.shape[1] == len(static_channel_names)
+-            # take first time point, and squeeze() to remove ensemble dimension
+-            static_data = static_dataset[0,:,:,:].squeeze()
++            # Remove only the ensemble axis, preserving a singleton channel axis.
++            static_data = static_dataset[0,:,:,:].squeeze(axis=1)
+             # Could also get these from stats, but one-time calculation is OK.

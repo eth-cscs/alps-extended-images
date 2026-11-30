@@ -121,6 +121,33 @@ def test_main_generates_base_and_app_graph(tmp_path, monkeypatch, gen):
     assert data["publish-app-vllm-cuda"]["needs"] == ["mark-app-vllm-cuda-tested"]
 
 
+@pytest.mark.parametrize(
+    ("name", "variant", "expected"),
+    [("pytorch", "25.12-py3", "2.30.7-1"), ("physicsnemo", "26.11", "2.32.3-1")],
+)
+def test_generated_cuda_base_build_uses_profile_nccl_version(tmp_path, monkeypatch, gen, name, variant, expected):
+    for key, value in {
+        "IMAGE_PREFIX": "localhost/alps-images",
+        "GHCR_IMAGE_PREFIX": "localhost/ghcr",
+        "ALPS_REV": "alps7-dev",
+        "CI_COMMIT_SHORT_SHA": "abc123",
+        "CSCS_CI_ORIG_CLONE_URL": "https://example.invalid/repo.git",
+        "NCCL_VER": "inherited-must-not-win",
+    }.items():
+        monkeypatch.setenv(key, value)
+    output = tmp_path / "child.yaml"
+    monkeypatch.setattr(gen, "OUTPUT", output)
+    fake_registry(monkeypatch, gen, {})
+    base = gen.base_env("cuda", name, variant)
+    child = gen.Child()
+    gen.add_base(child, base, base_tests(), valid=False)
+    child.write()
+    data = yaml.safe_load(output.read_text())
+    job = data[f"build-base-{name}-cuda-{gen.slug(variant)}"]
+    assert job["variables"]["NCCL_VER"] == expected
+    assert job["variables"]["CANON_IMAGE_REF"] == base["CANON_IMAGE_REF"]
+
+
 def test_slug_rejects_empty_result(gen):
     with pytest.raises(RuntimeError, match="slug produced empty string"):
         gen.slug("___")
