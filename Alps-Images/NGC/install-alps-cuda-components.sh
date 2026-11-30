@@ -56,7 +56,7 @@ build_nccl_deb() {
     dpkg -i build/pkg/deb/*.deb
     mkdir -p /opt/alps/env
     printf 'export NCCL_VERSION=%q\n' "${NCCL_VER}" >> /opt/alps/env/alps-versions.env
-    # Produces: ext-profiler/inspector/libnccl-profiler-inspector.so
+    # Standalone target: plugins/profiler/inspector/libnccl-profiler-inspector.so
     pushd plugins/profiler/inspector
     make -j"$(make_jobs)" CUDA_HOME="${CUDA_DIR}"
     install -D -m 0644 libnccl-profiler-inspector.so /usr/local/lib/libnccl-profiler-inspector.so

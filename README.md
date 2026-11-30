@@ -60,16 +60,17 @@ CUDA app variants are available for the listed workloads; ROCm app variants are 
 The base installers use shared defaults from `common/alps-stack-versions.env`, shared build primitives from `common/install-alps-hpc-stack.sh`, plus family-specific wrappers from `NGC/` or `ROCm/`.
 They purge preinstalled generic network-stack packages/files where appropriate, then build and install the following libraries.
 Shared primitives export `LIBFABRIC_PREFIX`, `UCX_PREFIX`, `UCC_PREFIX`, `OMPI_PREFIX`, and `HWLOC_PREFIX`; shared aws-ofi plugin logic is configured by the family wrappers with CUDA or ROCm support.
+Libfabric explicitly disables the unused AWS EFA provider while retaining CXI for Slingshot.
 
 | Component | Version | Purpose |
 |-----------|---------|---------|
-| libfabric (CXI provider) | 2.6.0 | High-speed network fabric abstraction for Slingshot |
-| NCCL | 2.30.7-1 | NVIDIA collective communications (allreduce, alltoall, …) |
-| aws-ofi-nccl | 1.20.0 | Routes NCCL traffic over libfabric/OFI |
+| libfabric (CXI provider) | 2.7.0 | High-speed network fabric abstraction for Slingshot |
+| NCCL | 2.32.7-1 | NVIDIA collective communications (allreduce, alltoall, …) |
+| aws-ofi-nccl / aws-ofi-rccl | 1.23.0 | Routes NCCL/RCCL traffic over libfabric/OFI |
 | NVSHMEM | 3.6.5-0 | GPU symmetric heap memory for peer-to-peer transfers |
-| UCX | 1.20.1 | Unified Communication X transport layer |
-| UCC | 1.8.0 | Unified Collective Communications abstraction |
-| OpenMPI | 5.0.10 | MPI implementation linked against OFI and UCX |
+| UCX | 1.23.0 | Unified Communication X transport layer |
+| UCC | 1.9.0 | Unified Collective Communications abstraction |
+| OpenMPI | 5.0.11 | MPI implementation linked against OFI and UCX |
 | GDRCopy | 2.5.1 | GPU Direct RDMA copy utilities |
 | XPMEM | — | Cross-process memory regions for intra-node GPU sharing |
 | NCCL Tests | 2.18.2 | Collective benchmark suite |
@@ -119,6 +120,7 @@ NGC images assemble `common/alps-runtime.common.env`, `common/alps-runtime.nccl-
 - **CXI / libfabric**: provider selection, memory registration caching, rendezvous and RX match-mode settings
 - **NVSHMEM**: libfabric remote transport over the Cassini provider, CUDA VMM disabled
 - **OpenMPI / PMIX**: security modules, byte transfer layer restricted to supported backends
+- **ROCm hwloc**: OpenGL display discovery disabled (`HWLOC_COMPONENTS=-gl`) to avoid blocking OFI initialization on headless compute nodes
 - **CUDA**: JIT cache disabled for shared-filesystem compatibility
 
 Both shipped ROCm profiles default `NCCL_P2P_DISABLE=1` in Podman and Sarus/Enroot; the earlier runtime-specific exception was removed because the Sarus results were inconclusive.

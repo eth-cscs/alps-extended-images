@@ -1214,6 +1214,46 @@ def test_rocm_714_rccl_test_sources_remain_unchanged(tmp_path):
     assert cmake.read_text() == original
 
 
+def test_rocm_rccl_test_language_survives_cmake_option_deduplication(tmp_path):
+    import shlex
+
+    if not shutil.which("cmake") or not shutil.which("c++"):
+        pytest.skip("CMake and a C++ compiler are needed")
+    source = tmp_path / "projects/rccl-tests/src"
+    source.mkdir(parents=True)
+    (source / "common.cpp").write_text("int common() { return 0; }\n")
+    (source / "perf.cpp").write_text("int main() { return 0; }\n")
+    (source / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.16)\nproject(rccl_flags LANGUAGES CXX)\n"
+        # A prior language selection must not consume the HIP override's -x.
+        "add_compile_options(-x c++)\nset(HIP_COMMON_SOURCES common.cpp)\n"
+        "add_library(rccl_common OBJECT ${HIP_COMMON_SOURCES})\n"
+        "add_executable(all_reduce_perf perf.cpp)\n"
+    )
+    # Isolate the build-only forced header without writing to shared /tmp.
+    installer = (ROOT / "Alps-Images/ROCm/install-alps-rocm-components.sh").read_text()
+    helper = tmp_path / "components.sh"
+    helper.write_text(installer.replace("/tmp/rccl-tests-force-include.h", str(tmp_path / "force-include.h")))
+    run_bash(
+        f"set -e; source {shlex.quote(str(helper))}; patch_rocm_rccl_test_sources",
+        env={"ROCM_VERSION": "10.0.0", "RCCL_TESTS_GPU_TARGETS": "gfx942", "ROCM_SYSTEMS_SRC_DIR": str(tmp_path)},
+    )
+    subprocess.run(
+        ["cmake", "-S", str(source), "-B", str(tmp_path / "build"), "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"],
+        check=True, capture_output=True, text=True,
+    )
+    commands = json.loads((tmp_path / "build/compile_commands.json").read_text())
+    assert {Path(item["file"]).name for item in commands} == {"common.cpp", "perf.cpp"}
+    for item in commands:
+        args = shlex.split(item["command"])
+        languages = [
+            args[index + 1] if arg == "-x" else arg[2:]
+            for index, arg in enumerate(args) if arg.startswith("-x")
+        ]
+        assert languages and languages[-1] == "hip", args
+        assert "--offload-arch=gfx942" in args
+
+
 def test_rocm_component_versions_come_from_source_templates(tmp_path):
     source = tmp_path / "source"
     root = tmp_path / "rocm"
