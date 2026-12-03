@@ -22,6 +22,9 @@ for tools that launch them, such as the FirecREST UI.
 Run the [manual-build workflow](../../../manual-build/README.md) from the
 repository root. This workflow selects the canonical base image.
 
+Build timestamps, commit metadata and image labels are applied at the end of the final runtime stage.
+When the base image and component inputs are unchanged, metadata-only changes do not invalidate software-build layers.
+
 ## Runtime and additions
 
 The image keeps the base image's Torch, Triton and NumPy versions.
