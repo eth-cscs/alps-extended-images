@@ -63,5 +63,6 @@ uv pip install --python "$SCRATCH/tmp/nemo-rl-tests/venv/bin/python" \
 ## Smoke-test scope
 
 `/opt/tests/nemo-rl/import-smoke.sh` checks GPU imports and selected packages.
+It checks the loaded NCCL library against the version recorded by the Alps base image, independently of Python wheel package versions.
 The FlashInfer test runs the cached SM90a FP16 `silu_and_mul` kernel.
 The NemoLens test exports a trace in memory.
