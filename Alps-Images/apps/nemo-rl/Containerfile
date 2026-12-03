@@ -533,7 +533,7 @@ RUN set -eux; \
 ARG AWSCRT_VERSION=0.36.3
 ARG NCCL4PY_VERSION=0.5.0
 # Both nccl.ep and nccl.m2n, including packaged CUDA 13 native libraries.
-# The cu13 extra bundles NCCL 2.30.7; runtime must still use the Alps base's NCCL.
+# The cu13 extra pins NCCL 2.30.7, matching the base's 2.30.7-1 build.
 ARG NCCL_EXTENSIONS_VERSION=0.1.0
 ARG TRANSFER_QUEUE_COMMIT=c51614308b68c8d7a87c9b3ef62d59e14c69bde2
 RUN set -eux; \

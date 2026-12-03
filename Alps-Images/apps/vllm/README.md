@@ -95,8 +95,6 @@ Mooncake is compiled against the libfabric installed by the Alps base image (`/u
 This is deliberate: a second, bundled libfabric would race for the CXI devices and leave one consumer with an empty provider list.
 
 `patches/common/mooncake/` fixes CXI device discovery in the Mooncake store client, which otherwise comes up without a transport.
-The ROCm wheel uses the `mooncake-transfer-engine-rocm` distribution name required by vLLM.
-The installer removes both prior Mooncake distribution variants before installing the source-built wheel, so Python modules and native libraries come from one build.
 
 On Slingshot, select the CXI transport in the extra config instead of the default `rdma` protocol, e.g.:
 

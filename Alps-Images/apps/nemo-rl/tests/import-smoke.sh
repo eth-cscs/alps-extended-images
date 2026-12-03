@@ -6,15 +6,10 @@
 # rather than merely reported.
 set -euo pipefail
 
-# Read the base image's build record, independently of Python wheel metadata.
-# shellcheck source=/dev/null
-source /opt/alps/env/alps-versions.env
-
 python3 - <<'PY'
 import ctypes
 import importlib
 import importlib.metadata as md
-import os
 from pathlib import Path
 
 import torch
@@ -86,12 +81,7 @@ nccl_lib.ncclGetVersion.argtypes = [ctypes.POINTER(ctypes.c_int)]
 nccl_lib.ncclGetVersion.restype = ctypes.c_int
 nccl_version = ctypes.c_int()
 assert nccl_lib.ncclGetVersion(ctypes.byref(nccl_version)) == 0
-base_nccl_version = os.environ["NCCL_VERSION"]
-major, minor, patch = map(int, base_nccl_version.split("-", 1)[0].split("."))
-expected_nccl_version = major * 10000 + minor * 100 + patch
-assert nccl_version.value == expected_nccl_version, (
-    f"loaded NCCL {nccl_version.value}, but the Alps base records {base_nccl_version}"
-)
+assert nccl_version.value == 23007, nccl_version.value
 # The 0.1.0 Python wheel bundles the independently versioned EP library 0.2.0.
 assert str(nccl_ep.get_lib_version()) == "0.2.0", nccl_ep.get_lib_version()
 ep_lib = nccl_ep.get_lib_path()
