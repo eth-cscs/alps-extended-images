@@ -12,10 +12,7 @@ permissions:
 jobs:
   review:
     # Central authorization runs before per-PR cancellation or inference.
-    uses: eth-cscs/cscs-oc-review/.github/workflows/review.yml@d28859bb6d58eac9d5e6a0c19046ceea3c19bc19 # v0.1.0
-    with:
-      # Search and fetch queries may disclose repository details to external services.
-      allow-web: true
+    uses: eth-cscs/cscs-oc-review/.github/workflows/review.yml@9a9dde4e962321ad6d362fd6d0c94292da64f805 # v0.2.0
     # Do not forward other repository or organization secrets.
     secrets:
       CSCS_INFERENCE_KEY: ${{ secrets.CSCS_INFERENCE_KEY }}

@@ -93,23 +93,24 @@ This is a short FP32 training-correctness smoke test, not a forecast-skill, prod
 The base installers use shared defaults from `common/alps-stack-versions.env`, shared build primitives from `common/install-alps-hpc-stack.sh`, plus family-specific wrappers from `NGC/` or `ROCm/`.
 They purge preinstalled generic network-stack packages/files where appropriate, then build and install the following libraries.
 Shared primitives export `LIBFABRIC_PREFIX`, `UCX_PREFIX`, `UCC_PREFIX`, `OMPI_PREFIX`, and `HWLOC_PREFIX`; shared aws-ofi plugin logic is configured by the family wrappers with CUDA or ROCm support.
-Libfabric enables CXI and disables the unused AWS EFA provider, which vendor RDMA headers can otherwise auto-enable with incompatible APIs.
+Libfabric explicitly disables the unused AWS EFA provider while retaining CXI for Slingshot.
 
 | Component | Version | Purpose |
 |-----------|---------|---------|
-| libfabric (CXI provider) | 2.6.0 | High-speed network fabric abstraction for Slingshot |
-| NCCL | 2.30.7-1 | NVIDIA collective communications (allreduce, alltoall, …) |
-| aws-ofi-nccl | 1.20.0 | Routes NCCL traffic over libfabric/OFI |
+| libfabric (CXI provider) | 2.7.0 | High-speed network fabric abstraction for Slingshot |
+| NCCL | 2.32.7-1 | NVIDIA collective communications (allreduce, alltoall, …) |
+| aws-ofi-nccl / aws-ofi-rccl | 1.23.0 | Routes NCCL/RCCL traffic over libfabric/OFI |
 | NVSHMEM | 3.6.5-0 | GPU symmetric heap memory for peer-to-peer transfers |
-| UCX | 1.20.1 | Unified Communication X transport layer |
-| UCC | 1.8.0 | Unified Collective Communications abstraction |
-| OpenMPI | 5.0.10 | MPI implementation linked against OFI and UCX |
+| UCX | 1.23.0 | Unified Communication X transport layer |
+| UCC | 1.9.0 | Unified Collective Communications abstraction |
+| OpenMPI | 5.0.11 | MPI implementation linked against OFI and UCX |
 | GDRCopy | 2.5.1 | GPU Direct RDMA copy utilities |
 | XPMEM | — | Cross-process memory regions for intra-node GPU sharing |
 | NCCL Tests | 2.18.2 | Collective benchmark suite |
 | OSU Micro-benchmarks | 7.5.2 | Point-to-point latency and bandwidth measurements |
 
 CUDA components are compiled with CUDA support and architecture-specific flags for NVIDIA Hopper (SM90/SM90a).
+NVSHMEM's Python dependencies resolve CUDA Core and bindings together within the selected CUDA major version, without downloading another CUDA toolkit.
 ROCm components keep the bundled RCCL by default, build aws-ofi-rccl against the Alps libfabric stack, and build rccl-tests for the profile's selected targets: ROCm 7.14 retains MI250/MI300 (`gfx90a`, `gfx942`); the ROCm 10.0 profile targets MI300 (`gfx942`).
 ROCm 10.0 image coverage for `gfx90a` is not established.
 RCCL rebuilds are opt-in with `ROCM_REBUILD_RCCL=1`.
@@ -153,6 +154,7 @@ NGC images assemble `common/alps-runtime.common.env`, `common/alps-runtime.nccl-
 - **CXI / libfabric**: provider selection, memory registration caching, rendezvous and RX match-mode settings
 - **NVSHMEM**: libfabric remote transport over the Cassini provider, CUDA VMM disabled
 - **OpenMPI / PMIX**: security modules, byte transfer layer restricted to supported backends
+- **ROCm hwloc**: OpenGL display discovery disabled (`HWLOC_COMPONENTS=-gl`) to avoid blocking OFI initialization on headless compute nodes
 - **CUDA**: JIT cache disabled for shared-filesystem compatibility
 
 Both shipped ROCm profiles default `NCCL_P2P_DISABLE=1` in Podman and Sarus/Enroot; the earlier runtime-specific exception was removed because the Sarus results were inconclusive.
@@ -233,10 +235,9 @@ Custom app tests may still select a `runner`, defaulting to the selected base's 
 
 ### PR reviews
 
-- The OpenCode workflow reviews same-repository and fork PRs and posts findings as a GitHub comment.
-- Reviews run only after a user with repository write access posts a new `/oc-review` comment in the PR's Conversation tab.
-- The reviewer inspects changes, then writes a tools-disabled final response in the same read-only container; a separate job publishes the review and reports failures through request reactions.
-- See the [review documentation](.github/review/README.md) for trigger rules, trusted code, review history, sandbox permissions, credentials, and image publication.
+- PR reviews use the shared [CSCS reviewer](https://github.com/eth-cscs/cscs-oc-review), called by [`.github/workflows/cscs-review.yml`](.github/workflows/cscs-review.yml).
+- Users with repository write access can request a review by posting `/cscs-review` with optional focus text as a new comment in the PR's Conversation tab.
+- See the [shared reviewer documentation](https://github.com/eth-cscs/cscs-oc-review#request-and-result-behavior) for authorization, retries, configuration, and security boundaries.
 
 ## Manual Builds
 
