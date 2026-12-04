@@ -206,9 +206,12 @@ ARG APERTUS_COMMON_REF="ebb38ae9a1d0a5b1f361853c4585be8abe81c488"
 COPY Alps-Images/apps/vllm-apertus2/sources/install-apertus-common.sh /opt/alps/install-apertus-common.sh
 COPY Alps-Images/apps/vllm-apertus2/patches/common/apertus-common /opt/alps/apertus-common-patches
 
+# Importing vLLM on ROCm reads the GPU arch, and the build has no GPU:
+# tests-rocm/apertus2_import_smoke.sh runs the vLLM-side checks on a GPU node.
 RUN set -eux; \
     chmod u+x /opt/alps/install-apertus-common.sh; \
     APERTUS_COMMON_REF="${APERTUS_COMMON_REF}" \
+    APERTUS_COMMON_VLLM_CHECK=0 \
       /opt/alps/install-apertus-common.sh -c /opt/alps/vllm-base-pins.txt
 
 # Tests shipped with the image

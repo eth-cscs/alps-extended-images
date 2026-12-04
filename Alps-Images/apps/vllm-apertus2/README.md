@@ -49,6 +49,7 @@ The plugin targets vLLM 0.28, so `patches/common/apertus-common/` adapts it to v
   The patch wraps `ParserManager.get_parser` for `apertus2` only, so `--tool-strict-level` does not apply to it.
 
 The installer and the GPU smoke tests import every plugin module that vLLM loads, because `register()` only records module paths, and check that both flags select `Apertus2Parser`.
+On ROCm, importing vLLM reads the GPU architecture, so the ROCm build sets `APERTUS_COMMON_VLLM_CHECK=0` and checks only the entry point; the ROCm GPU smoke test runs the other checks.
 
 ## ROCm image
 

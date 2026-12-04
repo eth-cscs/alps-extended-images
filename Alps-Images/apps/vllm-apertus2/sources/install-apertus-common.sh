@@ -5,13 +5,16 @@
 #
 # Usage: install-apertus-common.sh [extra pip install args...]
 # Env:   APERTUS_COMMON_REF (required), APERTUS_COMMON_REPO,
-#        APERTUS_COMMON_PATCH_DIR, PYTHON
+#        APERTUS_COMMON_PATCH_DIR, PYTHON,
+#        APERTUS_COMMON_VLLM_CHECK (default 1; 0 skips the checks that import
+#        vLLM, for builds where importing vLLM needs a GPU)
 set -euo pipefail
 
 ref="${APERTUS_COMMON_REF:?APERTUS_COMMON_REF is required}"
 repo="${APERTUS_COMMON_REPO:-https://github.com/swiss-ai/apertus-common.git}"
 patch_dir="${APERTUS_COMMON_PATCH_DIR:-/opt/alps/apertus-common-patches}"
 python_bin="${PYTHON:-python}"
+vllm_check="${APERTUS_COMMON_VLLM_CHECK:-1}"
 src_dir=/tmp/apertus-common
 constraints=/tmp/apertus-common-constraints.txt
 
@@ -53,6 +56,21 @@ pip_install "${python_bin}" --no-cache-dir --ignore-requires-python \
 
 rm -rf "${src_dir}" "${constraints}"
 
+# apertus_common.vllm imports nothing from vLLM at module level.
+"${python_bin}" - <<'PY'
+import importlib.metadata as m
+
+eps = [e for e in m.entry_points(group="vllm.general_plugins") if e.name == "apertus2"]
+assert eps, "apertus2 vllm.general_plugins entry point missing"
+eps[0].load()
+print("apertus-common={}".format(m.version("apertus-common")))
+PY
+
+if [[ "${vllm_check}" == "0" ]]; then
+    echo "Skipping the apertus-common checks that import vLLM."
+    exit 0
+fi
+
 # register() only records module paths; vLLM imports them when a server starts
 # with --tokenizer-mode/--reasoning-parser/--tool-call-parser apertus2.
 "${python_bin}" - <<'PY'
@@ -60,7 +78,6 @@ import importlib
 import importlib.metadata as m
 
 eps = [e for e in m.entry_points(group="vllm.general_plugins") if e.name == "apertus2"]
-assert eps, "apertus2 vllm.general_plugins entry point missing"
 eps[0].load()()
 for name in ("_tokenizer", "_renderer", "_parser"):
     importlib.import_module(f"apertus_common.vllm.{name}")
@@ -80,7 +97,6 @@ selected = ParserManager.get_parser(
 )
 assert selected is Apertus2Parser, selected
 
-print("apertus-common={}".format(m.version("apertus-common")))
 print("reasoning parser:", ReasoningParserManager.get_reasoning_parser("apertus2"))
 print("tool parser:", ToolParserManager.get_tool_parser("apertus2"))
 PY
