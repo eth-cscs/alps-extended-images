@@ -766,8 +766,6 @@ RUN set -eux; \
     chmod -R a+rX /opt/tests/nemo-rl; \
     find /opt/tests/nemo-rl -name '*.sh' -exec chmod a+rx {} +
 
-ENV LD_PRELOAD="/usr/local/lib/python3.12/dist-packages/torch_memory_saver_hook_mode_preload_cu13.abi3.so:${LD_PRELOAD}"
-
 # Keep volatile CI metadata out of all software-build stages.
 ARG OCI_SOURCE="unknown"
 ARG OCI_REVISION="unknown"
@@ -786,3 +784,6 @@ LABEL org.opencontainers.image.source="${OCI_SOURCE}" \
       com.cscs.alps.git.repo="${OCI_SOURCE}" \
       com.cscs.alps.git.commit="${OCI_REVISION}" \
       com.cscs.alps.git.commit_short="${CSCS_ALPS_GIT_COMMIT_SHORT}"
+
+# Enable the CUDA hook only after the last RUN; builders have no libcuda.so.1.
+ENV LD_PRELOAD="/usr/local/lib/python3.12/dist-packages/torch_memory_saver_hook_mode_preload_cu13.abi3.so:${LD_PRELOAD}"
