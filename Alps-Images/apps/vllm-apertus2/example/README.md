@@ -133,15 +133,16 @@ Prompts are random tokens, and values are the mean of three passes, unless noted
   Use it for batch work.
 - TP1 × PP16 and TP1 × PP32 (BF16) had about twice the TPOT of TP4.
 
-**Real text, FP8, first of three passes.**
+**Real text, FP8.**
 Prompts come from seven public sources, cut to exact token counts without a chat template.
-Against random tokens, throughput is 9–11% lower and TPOT is 12–16% higher; prefill is the same.
+Under load, throughput is 5–11% lower than with random tokens, because expert routing is less even.
+At c1 and on prefill, it is the same.
 
-| Layout | GPUs | c1 TPOT | c64 tok/s/GPU | c64 TPOT | prefill tok/s/GPU | prefill TTFT |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| TP4 × PP4 | 16 | — | 659 | 49.6 ms | — | — |
-| TP4 × PP8 | 32 | 16.1 ms | 424 | **38.4 ms** | 1,385 | 0.91 s |
-| TP1 × PP8 | 8 | — | 699 | 94.4 ms | — | — |
+| Layout | GPUs | c1 TPOT | c64 tok/s/GPU | c64 TPOT | prefill tok/s/GPU | prefill TTFT | decode TPOT |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| TP4 × PP4 | 16 | **16.1 ms** | 662 | 49.3 ms | 1,708 | 1.27 s | **22.3 ms** |
+| TP4 × PP8 | 32 | **16.1 ms** | 426 | **38.2 ms** | 1,384 | **0.91 s** | 23.5 ms |
+| TP1 × PP8 | 8 | 26.6 ms | **711** | 92.7 ms | **2,281** | 1.98 s | 40.4 ms |
 
 ### Chonk
 
@@ -164,10 +165,27 @@ The PP layouts above are still faster per GPU.
 
 - Megachonk TP2 × DP16, EP32, decode only: DeepEP low-latency is faster from 64 requests in flight (TPOT 70.4 vs 76.4 ms; 87.9 vs 150.4 ms at 256).
   Below 64, it is 9–12 ms per token slower, because SSSGLU is not fused into DeepGEMM.
-- Megachonk prefill only: DeepEP high-throughput gives 1.3–1.7 times the throughput of `allgather_reducescatter`.
-  With DBO, it gives up to 1.75 times at 32 or more requests, but 10–27% less at 8.
-- Chonk TP1 × DP16, EP16, prefill only: high-throughput gives 1.3–1.7 times, and up to 1.76 times with DBO.
+- Megachonk prefill only: DeepEP high-throughput (HT) beats `allgather_reducescatter` (AG) at all 28 test points, by 1.24–1.65 times.
+  HT with DBO is 16–26% faster than HT at 32 or more requests in flight, but slower at small loads.
+  Part of the DBO gain comes from its 4,096-token steps.
+- Chonk TP1 × DP16, EP16, prefill only: HT beats AG at 24 of 28 points, by 1.5–1.6 times from 8–16 requests in flight, and up to 1.75 times with DBO at 256.
+  AG is faster only at 1 request in flight.
   Chonk cannot use low-latency mode, because the latent size 1,792 is not supported.
+
+Prefill only, input tokens/s per GPU (three passes, 1 output token):
+
+| Model | Prompt tokens | Requests in flight | HT | HT + DBO | AG |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Megachonk | 2k | 1 | **127** | 119 | 96 |
+| Megachonk | 8k | 64 | 1,489 | **1,822** | 1,100 |
+| Megachonk | 32k | 256 | 1,597 | **2,014** | 1,213 |
+| Chonk | 2k | 1 | 539 | 545 | **745** |
+| Chonk | 16k | 64 | 9,147 | **9,537** | 5,782 |
+| Chonk | 32k | 256 | 9,376 | **10,434** | 5,969 |
+
+Megachonk HT uses 2,048-token steps.
+HT with DBO uses 4,096-token steps and GPU memory utilization 0.80.
+For Chonk, all three use 4,096-token steps and 0.80, and AG uses DeepGEMM.
 
 Settings for these runs:
 
