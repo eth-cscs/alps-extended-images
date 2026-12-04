@@ -1,0 +1,62 @@
+From: CSCS Alps Images <noreply@cscs.ch>
+Subject: [PATCH] vllm: serve both apertus2 parsers with one engine on vLLM 0.31
+
+vLLM 0.28 collapses reasoning and tool adapters that share a parser engine
+into that engine. vLLM 0.31 removed that step and composes the adapters in a
+DelegatingParser, and the apertus2 adapters refuse every request there, so
+chat, Responses and Messages requests failed with HTTP 400 even with all
+flags set. Wrap ParserManager.get_parser to return Apertus2Parser when both
+parser names are apertus2 and auto tool choice is on. Other parser names
+and vLLM 0.28 are unchanged.
+---
+diff --git a/src/apertus_common/vllm/__init__.py b/src/apertus_common/vllm/__init__.py
+index e2e3d7e..7ace9da 100644
+--- a/src/apertus_common/vllm/__init__.py
++++ b/src/apertus_common/vllm/__init__.py
+@@ -42,6 +42,46 @@ def register() -> None:
+     ToolParserManager.register_lazy_module(
+         MODE, f"{_PACKAGE}._parser", "Apertus2ToolParser"
+     )
++    _serve_shared_engine()
++
++
++def _serve_shared_engine() -> None:
++    """Serve both apertus2 parser flags with one ``Apertus2Parser`` on vLLM 0.31.
++
++    vLLM 0.28 collapses reasoning and tool adapters that share a parser engine
++    into that engine. vLLM 0.31 dropped that step and composes the adapters in
++    a ``DelegatingParser``, whose adapters refuse every request. Restore the
++    0.28 selection for apertus2 only; other parser names are unchanged.
++    """
++    import inspect
++
++    from vllm.parser.parser_manager import ParserManager
++
++    if hasattr(ParserManager, "_get_parser_engine_cls"):
++        return  # vLLM 0.28 collapses shared engines itself.
++    if getattr(ParserManager.get_parser, "_apertus2_shared_engine", False):
++        return  # Already wrapped: vLLM may load plugins more than once.
++
++    original = ParserManager.get_parser.__func__
++    signature = inspect.signature(original)
++
++    def get_parser(cls, *args, **kwargs):  # type: ignore[no-untyped-def]
++        bound = signature.bind(cls, *args, **kwargs)
++        bound.apply_defaults()
++        options = bound.arguments
++        if (
++            options["reasoning_parser_name"] == MODE
++            and options["tool_parser_name"] == MODE
++            and options["enable_auto_tools"]
++            and not options["is_harmony"]
++        ):
++            from apertus_common.vllm._parser import Apertus2Parser
++
++            return Apertus2Parser
++        return original(cls, *args, **kwargs)
++
++    get_parser._apertus2_shared_engine = True  # type: ignore[attr-defined]
++    ParserManager.get_parser = classmethod(get_parser)  # type: ignore[method-assign]
+ 
+ 
+ __all__ = ["MODE", "register"]
