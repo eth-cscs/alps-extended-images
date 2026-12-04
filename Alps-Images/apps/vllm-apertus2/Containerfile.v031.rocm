@@ -201,6 +201,16 @@ RUN set -eux; \
     chmod u+x /opt/alps/install-mooncake.sh; \
     /opt/alps/install-mooncake.sh rocm
 
+# apertus-common vLLM plugin: serves Apertus 2 chat without a chat template.
+ARG APERTUS_COMMON_REF="ebb38ae9a1d0a5b1f361853c4585be8abe81c488"
+COPY Alps-Images/apps/vllm-apertus2/sources/install-apertus-common.sh /opt/alps/install-apertus-common.sh
+COPY Alps-Images/apps/vllm-apertus2/patches/common/apertus-common /opt/alps/apertus-common-patches
+
+RUN set -eux; \
+    chmod u+x /opt/alps/install-apertus-common.sh; \
+    APERTUS_COMMON_REF="${APERTUS_COMMON_REF}" \
+      /opt/alps/install-apertus-common.sh -c /opt/alps/vllm-base-pins.txt
+
 # Tests shipped with the image
 COPY Alps-Images/apps/vllm-apertus2/tests-rocm/ /opt/tests/vllm-apertus2/
 COPY Alps-Images/apps/vllm-apertus2/tests/mooncake_smoke.sh /opt/tests/vllm-apertus2/mooncake_smoke.sh

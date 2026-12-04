@@ -63,6 +63,27 @@ assert Apertus2KDAForCausalLM is not None
 assert GlmMoeDsaForCausalLM is not None
 assert FusedRMSNormGated is not None
 
+# swiss-ai/vllm#35: f_a before beta in the fused KDA input projection.
+from vllm.model_executor.models.apertus2 import _KDA_STACKED_LEAVES
+
+assert _KDA_STACKED_LEAVES["f_a_proj"] == ("in_proj_qkvgfab", 3)
+assert _KDA_STACKED_LEAVES["b_proj"] == ("in_proj_qkvgfab", 4)
+
+# apertus-common plugin: vLLM imports these modules lazily at server start.
+import importlib
+
+eps = [e for e in metadata.entry_points(group="vllm.general_plugins") if e.name == "apertus2"]
+assert eps, "apertus2 vllm.general_plugins entry point missing"
+eps[0].load()()
+for name in ("_tokenizer", "_renderer", "_parser"):
+    importlib.import_module(f"apertus_common.vllm.{name}")
+from vllm.reasoning import ReasoningParserManager
+from vllm.tool_parsers import ToolParserManager
+
+assert ReasoningParserManager.get_reasoning_parser("apertus2") is not None
+assert ToolParserManager.get_tool_parser("apertus2") is not None
+print("apertus-common", metadata.version("apertus-common"))
+
 PY
 
 [[ "${UCCL_EP_TRANSPORT:-}" == cxi ]]

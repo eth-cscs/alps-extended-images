@@ -20,6 +20,30 @@ It includes the runtime EP configuration overrides (#1056) and the CXI hybrid MR
 It also includes the CXI teardown close order fix (#1149), which prevents a libfabric crash when the NIXL UCCL backend recreates endpoints, and the EP RDMA scratch double-free fix (#1168).
 Since #1152, EP init fails when the ranks of a group use different `Buffer` configurations, for example when `UCCL_EP_DISPATCH_CONFIG` is set on one rank only.
 
+The CUDA targets apply `patches/cuda/vllm/` to the vLLM source before the build.
+`0001-apertus2-kda-aligned-in-proj.patch` backports [swiss-ai/vllm#35](https://github.com/swiss-ai/vllm/pull/35): it puts `f_a` before `beta` in the fused KDA input projection and pads its TP-local row to a multiple of 16, so GH200 uses sm90 GEMM kernels for it.
+Only the model file is backported; the upstream test changes are not in the image.
+The ROCm target does not apply it.
+
+## Apertus 2 chat serving
+
+All targets install the [apertus-common](https://github.com/swiss-ai/apertus-common#serve-with-vllm) vLLM plugin through `sources/install-apertus-common.sh`, pinned by `APERTUS_COMMON_REF` in each Containerfile.
+The plugin registers the `apertus2` tokenizer mode, renderer, reasoning parser, and tool parser through the `vllm.general_plugins` entry point, so an Apertus 2 instruct checkpoint serves `/v1/chat/completions` without a chat template:
+
+```bash
+vllm serve <checkpoint> --tokenizer-mode apertus2 --reasoning-parser apertus2 \
+  --enable-auto-tool-choice --tool-call-parser apertus2
+```
+
+The plugin is a temporary integration; read its README for the request options it rejects and the endpoints it does not cover.
+Without these flags, vLLM serves as before.
+
+apertus-common declares Python `>=3.13`, but the images run Python 3.12.
+The installer uses `pip install --ignore-requires-python`, and the CUDA build check accepts this one `uv pip check` finding and no other.
+The installer constrains `vllm`, `transformers`, and `torch` to the installed versions; the plugin only upgrades `tokenizers` to `0.23.3`.
+`patches/common/apertus-common/0001-vllm-031-protocol-import.patch` imports the OpenAI delta models from their vLLM 0.31 module and falls back to the vLLM 0.28 module.
+The installer and the GPU smoke tests import every plugin module that vLLM loads, because `register()` only records module paths.
+
 ## ROCm image
 
 The ROCm recipe reuses the `apps/vllm` ROCm build helpers, copied to `sources/` so that this app's content hash covers them.
@@ -38,7 +62,7 @@ UCCL `1c9e39bb` differs from the `e22a3e8f` pin of `apps/vllm`:
 - `serialize-cxi-initialization` is dropped: upstream serializes CXI setup across proxy threads (#1101, #1109).
 - `rocm-check-runtime-topk-warp-capacity` is dropped: upstream checks the runtime top-k against the warp capacity (#1057).
 
-ROCm tests in `tests-rocm/` check Apertus2 imports, the installed version, UCCL configuration overrides, and an SSSGLU Triton kernel on one GPU.
+ROCm tests in `tests-rocm/` check Apertus2 imports, the installed version, the apertus-common plugin, UCCL configuration overrides, and an SSSGLU Triton kernel on one GPU.
 The Ray/RCCL UCCL-EP and AITER tests are copies of the `apps/vllm` tests.
 
 ## Mooncake
@@ -90,5 +114,5 @@ for disaggregated KV transfer. NCCL retains the base Alps AWS Libfabric plugin.
 The runtime removes inherited NIXL wheels and installs source-built `nixl-cu13`
 plus the `nixl` dispatcher. The build checks CUDA 13 binding selection, package
 dependencies, and shared-library linkage. The shipped
-GPU test checks Apertus2/GLM imports, UCCL configuration overrides, and NIXL
-plugin discovery. It is not a multi-node serving validation.
+GPU test checks Apertus2/GLM imports, the swiss-ai/vllm#35 shard order, the
+apertus-common plugin, UCCL configuration overrides, and NIXL plugin discovery. It is not a multi-node serving validation.

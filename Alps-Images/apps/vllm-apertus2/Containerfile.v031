@@ -53,6 +53,8 @@ RUN source /opt/alps/package-helpers.sh; \
       setuptools-rust setuptools-scm wheel; \
     uv pip uninstall --system grpcio-tools
 
+COPY Alps-Images/apps/vllm-apertus2/patches/cuda/vllm/ /opt/alps-vllm-patches/
+
 RUN set -eux; \
     export VLLM_TARGET_DEVICE="${VLLM_TARGET_DEVICE}" \
       CUDA_ARCH_LIST="${VLLM_CUDA_ARCH_LIST}" \
@@ -65,6 +67,14 @@ RUN set -eux; \
     cd /tmp/vllm; \
     git checkout -q "refs/tags/${VLLM_REF}"; \
     git submodule update --init --recursive; \
+    shopt -s nullglob; \
+    vllm_patch_files=(/opt/alps-vllm-patches/*.patch); \
+    shopt -u nullglob; \
+    for patch_file in "${vllm_patch_files[@]}"; do \
+      echo "Applying vLLM patch: ${patch_file}"; \
+      git apply --check "${patch_file}"; \
+      git apply "${patch_file}"; \
+    done; \
     python tools/use_existing_torch.py --prefix; \
     build_requirements=requirements/build/cuda.txt; \
     if [[ ! -f "${build_requirements}" ]]; then build_requirements=requirements/build.txt; fi; \
@@ -284,9 +294,26 @@ RUN set -eux; \
     chmod u+x /opt/alps/install-mooncake.sh; \
     PIP_CONSTRAINT=/opt/alps/base-pins.txt /opt/alps/install-mooncake.sh cuda
 
+# apertus-common vLLM plugin: serves Apertus 2 chat without a chat template.
+ARG APERTUS_COMMON_REF="ebb38ae9a1d0a5b1f361853c4585be8abe81c488"
+COPY Alps-Images/apps/vllm-apertus2/sources/install-apertus-common.sh /opt/alps/install-apertus-common.sh
+COPY Alps-Images/apps/vllm-apertus2/patches/common/apertus-common /opt/alps/apertus-common-patches
+
+RUN set -eux; \
+    chmod u+x /opt/alps/install-apertus-common.sh; \
+    APERTUS_COMMON_REF="${APERTUS_COMMON_REF}" \
+      /opt/alps/install-apertus-common.sh -c /opt/alps/base-pins.txt
+
 RUN set -eux; \
     ldconfig -p | grep -F 'libfabric.so.1'; \
-    uv pip check --system; \
+    # apertus-common declares Python >=3.13 and is installed on 3.12 on purpose.
+    allowed='The package `apertus-common` requires Python >=3.13'; \
+    if ! uv_check="$(uv pip check --system 2>&1)"; then \
+      printf '%s\n' "${uv_check}"; \
+      printf '%s\n' "${uv_check}" | grep -qF "${allowed}"; \
+      unexpected="$(printf '%s\n' "${uv_check}" | grep '^The package ' | grep -vF "${allowed}" || true)"; \
+      test -z "${unexpected}"; \
+    fi; \
     python -c 'import importlib.metadata as m, os, torch, vllm; assert m.version("vllm") == os.environ["ALPS_VLLM_APERTUS2_VERSION"], m.version("vllm"); print("torch={} cuda={}".format(torch.__version__, torch.version.cuda)); print("vllm={}".format(vllm.__version__))'; \
     python -c 'from vllm.model_executor.models.apertus2 import Apertus2KDAForCausalLM; from vllm.third_party.flash_linear_attention.ops.kda import FusedRMSNormGated; print(Apertus2KDAForCausalLM, FusedRMSNormGated)'; \
     python -c 'import importlib.metadata as m, uccl; assert m.version("uccl") == "0.1.1"; assert m.version("deep-ep") == "0.1.0"; print("uccl={}".format(uccl.__version__))'; \

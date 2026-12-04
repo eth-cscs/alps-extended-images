@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Single-GPU smoke test for the ROCm Apertus2 vLLM image: the installed fork
-# version, Apertus2/KDA imports, UCCL-EP and deep_ep configuration overrides,
-# and one SSSGLU Triton kernel launch on the GPU.
+# version, Apertus2/KDA imports, the apertus-common vLLM plugin, UCCL-EP and
+# deep_ep configuration overrides, and one SSSGLU Triton kernel launch on the GPU.
 set -euo pipefail
 
 [[ "${UCCL_EP_TRANSPORT:-}" == cxi ]]
@@ -59,6 +59,21 @@ from vllm.third_party.flash_linear_attention.ops.kda import FusedRMSNormGated
 assert Apertus2KDAForCausalLM is not None
 assert chunk is not None and fused_recurrent is not None
 assert FusedRMSNormGated is not None
+
+# apertus-common plugin: vLLM imports these modules lazily at server start.
+import importlib
+
+eps = [e for e in metadata.entry_points(group="vllm.general_plugins") if e.name == "apertus2"]
+assert eps, "apertus2 vllm.general_plugins entry point missing"
+eps[0].load()()
+for name in ("_tokenizer", "_renderer", "_parser"):
+    importlib.import_module(f"apertus_common.vllm.{name}")
+from vllm.reasoning import ReasoningParserManager
+from vllm.tool_parsers import ToolParserManager
+
+assert ReasoningParserManager.get_reasoning_parser("apertus2") is not None
+assert ToolParserManager.get_tool_parser("apertus2") is not None
+print("apertus-common", metadata.version("apertus-common"))
 
 from vllm.model_executor.layers.activation import sssglu_and_mul_triton
 
