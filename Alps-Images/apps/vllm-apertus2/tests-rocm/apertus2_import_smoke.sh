@@ -73,6 +73,17 @@ from vllm.tool_parsers import ToolParserManager
 
 assert ReasoningParserManager.get_reasoning_parser("apertus2") is not None
 assert ToolParserManager.get_tool_parser("apertus2") is not None
+from vllm.parser.parser_manager import ParserManager
+from apertus_common.vllm._parser import Apertus2Parser
+
+# Both apertus2 flags must select the one shared engine (vLLM 0.28 does this
+# itself; patches/common/apertus-common/0002 restores it on vLLM 0.31).
+selected = ParserManager.get_parser(
+    tool_parser_name="apertus2",
+    reasoning_parser_name="apertus2",
+    enable_auto_tools=True,
+)
+assert selected is Apertus2Parser, selected
 print("apertus-common", metadata.version("apertus-common"))
 
 from vllm.model_executor.layers.activation import sssglu_and_mul_triton

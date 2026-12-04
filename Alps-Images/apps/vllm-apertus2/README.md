@@ -41,8 +41,14 @@ Without these flags, vLLM serves as before.
 apertus-common declares Python `>=3.13`, but the images run Python 3.12.
 The installer uses `pip install --ignore-requires-python`, and the CUDA build check accepts this one `uv pip check` finding and no other.
 The installer constrains `vllm`, `transformers`, and `torch` to the installed versions; the plugin only upgrades `tokenizers` to `0.23.3`.
-`patches/common/apertus-common/0001-vllm-031-protocol-import.patch` imports the OpenAI delta models from their vLLM 0.31 module and falls back to the vLLM 0.28 module.
-The installer and the GPU smoke tests import every plugin module that vLLM loads, because `register()` only records module paths.
+The plugin targets vLLM 0.28, so `patches/common/apertus-common/` adapts it to vLLM 0.31; both patches change nothing on vLLM 0.28:
+
+- `0001-vllm-031-protocol-import.patch` imports the OpenAI delta models from their vLLM 0.31 module and falls back to the vLLM 0.28 module.
+- `0002-vllm-031-shared-parser-engine.patch` serves both `apertus2` parser flags with one `Apertus2Parser`.
+  vLLM 0.28 collapses reasoning and tool adapters that share a parser engine into that engine; vLLM 0.31 composes them in a `DelegatingParser`, where the plugin refuses every request.
+  The patch wraps `ParserManager.get_parser` for `apertus2` only, so `--tool-strict-level` does not apply to it.
+
+The installer and the GPU smoke tests import every plugin module that vLLM loads, because `register()` only records module paths, and check that both flags select `Apertus2Parser`.
 
 ## ROCm image
 

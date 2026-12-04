@@ -68,6 +68,18 @@ for name in ("_tokenizer", "_renderer", "_parser"):
 from vllm.reasoning import ReasoningParserManager
 from vllm.tool_parsers import ToolParserManager
 
+from vllm.parser.parser_manager import ParserManager
+from apertus_common.vllm._parser import Apertus2Parser
+
+# Both apertus2 flags must select the one shared engine (vLLM 0.28 does this
+# itself; patches/common/apertus-common/0002 restores it on vLLM 0.31).
+selected = ParserManager.get_parser(
+    tool_parser_name="apertus2",
+    reasoning_parser_name="apertus2",
+    enable_auto_tools=True,
+)
+assert selected is Apertus2Parser, selected
+
 print("apertus-common={}".format(m.version("apertus-common")))
 print("reasoning parser:", ReasoningParserManager.get_reasoning_parser("apertus2"))
 print("tool parser:", ToolParserManager.get_tool_parser("apertus2"))
