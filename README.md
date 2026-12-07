@@ -57,37 +57,7 @@ CUDA app variants are available for the listed workloads; ROCm app variants are 
 | `verl-cuda:alps7-dev`        | `pytorch-cuda:26.02-py3` | VeRL reinforcement learning workloads |
 | `vllm-cuda:alps7-dev`        | `pytorch-cuda:26.07-py3` | vLLM serving workloads built from source (v0.31.0, Torch 2.13 stable-libtorch APIs), with UCCL-EP and Mooncake CXI KV transfer over Slingshot CXI |
 | `vllm-rocm:alps7-dev`        | `pytorch-rocm:rocm10.0-ubuntu24.04-py3.12-torch2.13` | vLLM serving workloads built from source for ROCm/MI300 (v0.31.0), with AITER, UCCL-EP, and Mooncake CXI KV transfer over Slingshot CXI |
-| `hiradgen-cuda:alps7-dev` | `physicsnemo-cuda:26.11` | HiRAD-Gen atmospheric downscaling with regression and diffusion models on GH200 |
-
-#### HiRAD-Gen
-
-The [HiRAD-Gen](https://github.com/MeteoSwiss/HiRAD-Gen) app installs a source revision pinned in `Alps-Images/apps/hiradgen/Containerfile`, with its weather-data, evaluation, and GRIB dependencies.
-The image keeps the source under `/opt/hiradgen` and ships app validation under `/opt/tests/hiradgen`.
-The editable installation keeps upstream Hydra configuration files and shell launchers available in that source tree.
-The app retains the vendor Torch, NumPy, and pandas versions in the base Python environment; it does not add a runtime virtual environment.
-Pinned Anemoi, Cartopy, Earthkit, ecCodes, and COSMO resource versions are listed in `Alps-Images/apps/hiradgen/sources/requirements.txt`.
-The local `meteodata-lab` build (`0.7.2+alps.numpy24`) relaxes its NumPy upper bound from `<2.4` to `<2.5`.
-The local `anemoi-transform` build (`0.5.2+alps.pandas3`) permits pandas 3 and fixes station-altitude assignment for its copy-on-write behavior.
-The local `covjsonkit` build (`0.2.28+alps.pandas3`) permits pandas 3 for Earthkit's CoverageJSON support.
-A HiRAD dataset patch preserves the channel axis when loading a single static field.
-Compatibility patches are under `Alps-Images/apps/hiradgen/patches/`; Earthkit 0.x retains the field API required by these Anemoi releases.
-The official ECMWF binary bundle supplies native ecCodes 2.47.3, CLI tools under `/opt/eccodes/bin`, and embedded samples and definitions.
-The image registers the ecCodes and Eckit library directories with the dynamic loader; it does not install Ubuntu's older ecCodes package or replace user sample/definition paths.
-Training and inference require external datasets and, for inference, trained checkpoints; these are not included in the image.
-Generate local build scripts with `manual-build/manual-build.sh base cuda physicsnemo 26.11` and `manual-build/manual-build.sh app hiradgen cuda`, and build the base before the app.
-CI builds the app from the canonical base ref only after base validation, then runs CUDA node checks, synthetic-data checks, and the distributed-training smoke test before promotion.
-Run `/opt/tests/hiradgen/smoke.sh` inside a GPU-enabled container; the launcher sets a single-process rank layout even inside a Slurm or MPI allocation.
-It checks entry-point configuration, synthetic regression/diffusion training, GRIB and CoverageJSON round trips, Anemoi/Zarr loading and transformations, regridding, and numerical weather operators.
-The single-GPU checks do not need external datasets and do not measure forecast skill or multi-node training.
-The distributed-training test runs `/opt/tests/hiradgen/distributed_train.sh` once per Slurm task, with its rank layout and time limit configured in `Alps-Images/apps/hiradgen/ci.yaml`.
-It generates deterministic node-local Anemoi/Zarr regular-grid fixtures and exercises the real `hirad.training.train` entry point, DDP, Adam, and checkpoint code without private datasets or downloaded weights.
-The launcher runs fresh and resumed regression training, then fresh diffusion training conditioned on the regression checkpoint and resumed diffusion training.
-The driver checks rank/host/GPU placement, distinct rank inputs, finite losses and gradients, nonzero synchronized parameter updates, and restored optimizer state and training counters.
-CI requires the image's `AWS Libfabric` NCCL network implementation with the CXI provider; missing OFI support must fail rather than fall back to TCP.
-Checkpoints stay in a job-unique directory under the shared `CI_PROJECT_DIR` workspace; the driver verifies cross-node visibility and refuses to overwrite a previous run.
-For local `torchrun --no-python` use, set `HIRAD_DISTRIBUTED_EXPECTED_NODES=1`, `HIRAD_DISTRIBUTED_EXPECTED_WORLD_SIZE` to the local rank count, `HIRAD_DISTRIBUTED_REQUIRE_OFI=0`, and `HIRAD_DISTRIBUTED_WORK_DIR` to a new shared checkpoint directory.
-The launcher accepts standard `RANK`, `LOCAL_RANK`, `WORLD_SIZE`, `MASTER_ADDR`, and `MASTER_PORT` variables for local runs and never deletes an explicit work directory.
-This is a short FP32 training-correctness smoke test, not a forecast-skill, production-data, convergence, or scaling benchmark.
+| `hiradgen-cuda:alps7-dev` | `physicsnemo-cuda:26.11` | [HiRAD-Gen](Alps-Images/apps/hiradgen/README.md) atmospheric downscaling with regression and diffusion models on GH200 |
 
 ## HPC Stack Components
 
