@@ -5,6 +5,10 @@ set -euo pipefail
 target="/opt/nvidia/physicsnemo_env.sh"
 needle='exec /opt/nvidia/nvidia_entrypoint.sh'
 
-if ! grep -qF "$needle" "$target"; then
-    sed -i -e 's|/opt/nvidia/nvidia_entrypoint.sh|exec /opt/nvidia/nvidia_entrypoint.sh|' "$target"
+if [[ -f "$target" ]]; then
+    if ! grep -qF "$needle" "$target"; then
+        sed -i -e 's|/opt/nvidia/nvidia_entrypoint.sh|exec /opt/nvidia/nvidia_entrypoint.sh|' "$target"
+    fi
+else
+    echo "WARN: $target not found; skipping PhysicsNeMo entrypoint fix" >&2
 fi

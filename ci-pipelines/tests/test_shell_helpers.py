@@ -1696,3 +1696,33 @@ def test_rocm_hip_compiler_rejects_missing_sdk_tools(tmp_path):
     assert result.returncode != 0
     assert "No HIP C++ compiler found in ROCm SDK" in result.stderr
     assert str(tmp_path / "core" / "lib" / "llvm" / "bin") in result.stderr
+
+
+@pytest.mark.parametrize("variant", ["25.11", "26.11"])
+def test_physicsnemo_entrypoint_hook_preserves_setup_and_execs_once(tmp_path, variant):
+    hook = ROOT / "Alps-Images" / "NGC" / f"physicsnemo-{variant}" / "hooks.d" / "10-entrypoint-exec.sh"
+    target = tmp_path / "physicsnemo_env.sh"
+    # Redirect the vendor path into the fixture, then run the real hook and tools.
+    script = hook.read_text().replace(
+        'target="/opt/nvidia/physicsnemo_env.sh"', 'target="$VENDOR_ENV"',
+    )
+    environment = {"VENDOR_ENV": str(target)}
+    original = (
+        "#!/usr/bin/env bash\n"
+        "export VENDOR_SETTING=preserve\n"
+        '/opt/nvidia/nvidia_entrypoint.sh "$@"\n'
+    )
+    expected = original.replace(
+        "/opt/nvidia/nvidia_entrypoint.sh", "exec /opt/nvidia/nvidia_entrypoint.sh",
+    )
+    target.write_text(original)
+    run_bash(script, env=environment)
+    assert target.read_text() == expected
+    run_bash(script, env=environment)
+    assert target.read_text() == expected
+
+    target.unlink()
+    missing = run_bash(script, env=environment)
+    assert not target.exists()
+    assert "WARN:" in missing.stderr
+    assert str(target) in missing.stderr
