@@ -368,71 +368,19 @@ def isolated_meta_repo(tmp_path):
     return tmp_path, metadata
 
 
-@pytest.mark.parametrize(
-    ("setting", "expected"),
-    [("", "2.30.7-1"), ('NCCL_VER=""\n', "2.30.7-1"), ('NCCL_VER="2.32.3-1" # Torch ABI\n', "2.32.3-1")],
-)
-def test_ngc_nccl_effective_build_arg_agrees_between_ci_and_manual(isolated_meta_repo, setting, expected):
-    root, metadata = isolated_meta_repo
-    variant_dir = root / "Alps-Images/NGC/nccl-contract-test"
-    variant_dir.mkdir()
-    (variant_dir / "profile.env").write_text(setting)
-    shutil.copytree(ROOT / "manual-build", root / "manual-build")
-    # No .git directory: manual-build's root discovery intentionally uses cwd.
-    env = meta_env(NCCL_VER="inherited-must-not-win")
-    output = root / "base.env"
-    run_meta(f"write_base_build_env {output} cuda nccl contract-test", cwd=root, **env)
-    data = dict(line.split("=", 1) for line in output.read_text().splitlines())
-    templates = yaml.safe_load((root / "ci-pipelines/child-templates.yaml").read_text())
-    allowed = json.loads(templates[".child-cuda-base-build-template"]["variables"]["DOCKER_BUILD_ARGS"])
-    # The CSCS builder passes each allowlisted name as --build-arg NAME; Podman
-    # obtains its value from the generated job environment.
-    ci_args = {name: data.get(name, env.get(name, "")) for name in allowed}
-    assert ci_args["NCCL_VER"] == expected
-    assert data["REMOVE_HPCX_DIRS"] == ""
-
-    script = root / "manual.sh"
-    run_bash(f"manual-build/manual-build.sh base cuda nccl contract-test {script}", env=env, cwd=root)
-    bin_dir = root / "bin"
-    bin_dir.mkdir()
-    podman = bin_dir / "podman"
-    podman.write_text('#!/usr/bin/env bash\nprintf "%s\\\\0" "$@" >"$BUILD_ARGV"\n')
-    podman.chmod(0o755)
-    argv_file = root / "build.argv"
-    run_bash(
-        f"bash {script}",
-        cwd=root,
-        env={**env, "PATH": f"{bin_dir}:{os.environ['PATH']}", "BUILD_ARGV": str(argv_file)},
-    )
-    argv = argv_file.read_bytes().decode().rstrip("\0").split("\0")
-    manual_args = dict(argv[index + 1].split("=", 1) for index, arg in enumerate(argv) if arg == "--build-arg")
-    assert manual_args["NCCL_VER"] == ci_args["NCCL_VER"]
-    assert manual_args["REMOVE_HPCX_DIRS"] == ci_args["REMOVE_HPCX_DIRS"]
-    assert argv[argv.index("-t") + 1] == data["CANON_IMAGE_REF"]
-    assert len(metadata("ngc_base_refs nccl contract-test").split()) == 5
-
-
-def test_ngc_nccl_default_tracks_containerfile_without_duplicate_version(isolated_meta_repo):
-    root, metadata = isolated_meta_repo
-    dockerfile = root / "Alps-Images/NGC/Containerfile.ngc-alps"
-    dockerfile.write_text(dockerfile.read_text().replace("ARG NCCL_VER=2.30.7-1", "ARG NCCL_VER=2.31.0-1"))
-    output = root / "base.env"
-    metadata(f"write_base_build_env {output} cuda pytorch 25.12-py3")
-    data = dict(line.split("=", 1) for line in output.read_text().splitlines())
-    assert data["NCCL_VER"] == "2.31.0-1"
-
-
-def test_ngc_nccl_profile_change_invalidates_only_selected_base(isolated_meta_repo):
+def test_ngc_profile_change_invalidates_only_selected_base(isolated_meta_repo):
     root, metadata = isolated_meta_repo
     selected = "ngc_base_refs pytorch 25.12-py3"
     unrelated = "ngc_base_refs pytorch 26.07-py3"
     before = {command: metadata(command).split() for command in (selected, unrelated)}
     profile = root / "Alps-Images/NGC/pytorch-25.12-py3/profile.env"
-    profile.write_text(profile.read_text() + '\nNCCL_VER="2.32.3-1"\n')
+    profile.write_text('REMOVE_HPCX_DIRS="/opt/hpcx/profile-change-test"\n')
     changed = metadata(selected).split()
     assert len(changed) == 5
     assert before[selected][3] != changed[3]
-    assert before[selected][:3] == changed[:3]
+    assert before[selected][0] == changed[0]
+    assert before[selected][1] != changed[1]
+    assert before[selected][2] == changed[2]
     assert before[selected][4] == changed[4]
     assert metadata(unrelated).split() == before[unrelated]
 

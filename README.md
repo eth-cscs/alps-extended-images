@@ -20,6 +20,8 @@ CUDA images run on Clariden GH200; ROCm images run on Beverin MI300.
 ### CUDA Base Images
 
 Each variant corresponds to an NGC CUDA container extended with the Alps HPC stack:
+The CUDA bases install Debian NCCL packages and a matching `nvidia-nccl-cu<major>` Python wheel from the same source, so Python preloaders cannot select an older vendor library.
+The CUDA base environment test imports Torch before checking the loaded NCCL version against `/opt/alps/env/alps-versions.env`.
 
 | Image | NGC Base | Use Case |
 |---------|----------|----------|
@@ -72,10 +74,9 @@ Compatibility patches are under `Alps-Images/apps/hiradgen/patches/`; Earthkit 0
 The official ECMWF binary bundle supplies native ecCodes 2.47.3, CLI tools under `/opt/eccodes/bin`, and embedded samples and definitions.
 The image registers the ecCodes and Eckit library directories with the dynamic loader; it does not install Ubuntu's older ecCodes package or replace user sample/definition paths.
 Training and inference require external datasets and, for inference, trained checkpoints; these are not included in the image.
-PhysicsNeMo 26.11 sets `NCCL_VER` in its base profile for the device APIs required by vendor Torch; CI and manual builds apply this override without changing the shared default for other bases.
 Generate local build scripts with `manual-build/manual-build.sh base cuda physicsnemo 26.11` and `manual-build/manual-build.sh app hiradgen cuda`, and build the base before the app.
 CI builds the app from the canonical base ref only after base validation, then runs CUDA node checks, synthetic-data checks, and the distributed-training smoke test before promotion.
-Run `/opt/tests/hiradgen/smoke.sh` inside a GPU-enabled container.
+Run `/opt/tests/hiradgen/smoke.sh` inside a GPU-enabled container; the launcher sets a single-process rank layout even inside a Slurm or MPI allocation.
 It checks entry-point configuration, synthetic regression/diffusion training, GRIB and CoverageJSON round trips, Anemoi/Zarr loading and transformations, regridding, and numerical weather operators.
 The single-GPU checks do not need external datasets and do not measure forecast skill or multi-node training.
 The distributed-training test runs `/opt/tests/hiradgen/distributed_train.sh` once per Slurm task, with its rank layout and time limit configured in `Alps-Images/apps/hiradgen/ci.yaml`.
@@ -91,6 +92,7 @@ This is a short FP32 training-correctness smoke test, not a forecast-skill, prod
 ## HPC Stack Components
 
 The base installers use shared defaults from `common/alps-stack-versions.env`, shared build primitives from `common/install-alps-hpc-stack.sh`, plus family-specific wrappers from `NGC/` or `ROCm/`.
+The CUDA installer detects the selected toolkit's major version once with `nvcc` and reuses it for NCCL and NVSHMEM Python wheels.
 They purge preinstalled generic network-stack packages/files where appropriate, then build and install the following libraries.
 Shared primitives export `LIBFABRIC_PREFIX`, `UCX_PREFIX`, `UCC_PREFIX`, `OMPI_PREFIX`, and `HWLOC_PREFIX`; shared aws-ofi plugin logic is configured by the family wrappers with CUDA or ROCm support.
 Libfabric explicitly disables the unused AWS EFA provider while retaining CXI for Slingshot.

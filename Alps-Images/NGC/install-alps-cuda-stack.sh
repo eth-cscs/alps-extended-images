@@ -31,6 +31,11 @@ CUDA_STACK_STEPS=(
 
 init_cuda_stack() {
     CUDA_DIR="$(detect_cuda_dir)" || die "Could not determine CUDA directory..."
+    local cuda_version
+    cuda_version="$("${CUDA_DIR}/bin/nvcc" --version)"
+    [[ "${cuda_version}" =~ release[[:space:]]+([0-9]+)\. ]] \
+        || die "Could not determine CUDA major version from ${CUDA_DIR}/bin/nvcc"
+    CUDA_MAJOR="${BASH_REMATCH[1]}"
     export CUDA_DIR
     export CUDA_HOME="${CUDA_HOME:-$CUDA_DIR}"
     export CUDA_PATH="${CUDA_PATH:-$CUDA_DIR}"
