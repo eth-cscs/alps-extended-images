@@ -85,7 +85,7 @@ It builds native extensions against that stack.
 | DeepEP wrapper | `0.1.0` | Built from the UCCL checkout |
 | DeepGEMM | `2.6.1` | Pinned source build |
 | nv_grouped_gemm | `1.1.4.post8` | SwissAI fork |
-| Emerging-Optimizers | `0.2.0` | Muon `moonlight` scaling |
+| Emerging-Optimizers | `0.4.0` | Upstream; batched Newton-Schulz |
 | flash-linear-attention | `0.5.2` | SwissAI per-channel KDA gates |
 | nvidia-resiliency-ext | `0.6.0` | Async checkpoint support |
 | Mamba | `2.3.1` | Mamba and Mamba2; forced source build |
@@ -105,6 +105,11 @@ It builds native extensions against that stack.
 
 Mamba 2.3.1 avoids the TVM-FFI dependency conflict in 2.3.2.post1.
 Mamba3 is not included. Mamba uses its upstream CUDA architecture list.
+
+Emerging-Optimizers is upstream 0.4.0, not the `megatron-base` fork.
+Its `newton_schulz` accepts batched `(B, M, N)` input.
+It does not accept `scale_mode="moonlight"`; Megatron-LM-MoE does not use that mode.
+The default Newton-Schulz `eps` is `1e-15`; 0.2.0 used `1e-7`.
 
 See [`versions.env`](sources/megatron/versions.env) for source repositories,
 commit pins and versions.
