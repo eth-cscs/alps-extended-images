@@ -11,6 +11,13 @@ export TRAINING_HOME=/tmp/verl-pipeline-${SLURM_JOB_ID}
 export TRAINING_CONFIG=/tmp
 export CHECKPOINT_HOME=/tmp/checkpoints-${SLURM_JOB_ID}
 
+# /tmp is node-local: distribute the head's private token before releasing workers.
+export RAY_AUTH_MODE=token
+export RAY_AUTH_TOKEN_PATH="${TRAINING_CONFIG}/ray-auth-token-${SLURM_JOB_ID}"
+RAY_ADDRESS_FILE="${TRAINING_CONFIG}/ray-address-${SLURM_JOB_ID}.txt"
+unset RAY_AUTH_TOKEN
+trap 'rm -f -- "$RAY_AUTH_TOKEN_PATH"' EXIT
+
 export  HOME=/workspace/verl
 
 mkdir -p $TRAINING_HOME
@@ -23,18 +30,30 @@ if [ $SLURM_PROCID -eq 0 ]; then
     export MASTER_NODE_IP=$(hostname -i)
     export PORT=6382
     export RAY_ADDRESS="${MASTER_NODE_IP}:${PORT}"
-    echo ${RAY_ADDRESS} > ${TRAINING_CONFIG}/ray_address.txt
-    echo "Master Ray address: ${RAY_ADDRESS}: $(cat ${TRAINING_CONFIG}/ray_address.txt)"
-    sbcast -f ${TRAINING_CONFIG}/ray_address.txt ${TRAINING_CONFIG}/ray_address.txt
+    # Explicit 0600 permissions also exclude inherited directory ACL access.
+    python3 - <<'PY'
+import os
+import secrets
+
+fd = os.open(os.environ["RAY_AUTH_TOKEN_PATH"], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+with os.fdopen(fd, "w") as token_file:
+    print(secrets.token_hex(32), file=token_file)
+PY
+    sbcast --force --preserve "${RAY_AUTH_TOKEN_PATH}" "${RAY_AUTH_TOKEN_PATH}"
+    # Publish the job-specific address only after every node has the token.
+    echo "${RAY_ADDRESS}" > "${RAY_ADDRESS_FILE}"
+    echo "Master Ray address: ${RAY_ADDRESS}"
+    sbcast -f "${RAY_ADDRESS_FILE}" "${RAY_ADDRESS_FILE}"
 else
    while true; do
-            if [ -f "${TRAINING_CONFIG}/ray_address.txt" ]; then
+            if [ -s "${RAY_ADDRESS_FILE}" ]; then
                 break
             fi
             echo "Waiting for master address..."
             sleep 5
     done
-   export RAY_ADDRESS=$(cat ${TRAINING_CONFIG}/ray_address.txt)
+   RAY_ADDRESS="$(< "${RAY_ADDRESS_FILE}")"
+   export RAY_ADDRESS
 fi
 
 
@@ -312,7 +331,7 @@ if [ $SLURM_PROCID -eq 0 ]; then
         --port=$PORT \
         --num-cpus=288 \
         --num-gpus=4 \
-        --disable-usage-stats || true
+        --disable-usage-stats
 
     while true; do
             alive_nodes=$(ray status | awk "/Active:/{flag=1;next}/Pending:/{flag=0}flag" | grep "node_" | wc -l)
