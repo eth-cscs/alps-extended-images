@@ -23,6 +23,6 @@ tests:
         # Each rank selects its node-local GPU through LOCAL_RANK.
         SLURM_NTASKS_PER_NODE: "4"
         SLURM_GPUS_PER_NODE: "4"
-        SLURM_TIMELIMIT: '00:20:00'
+        SLURM_TIMELIMIT: "00:20:00"
         USE_MPI: "NO"
         HIRAD_DISTRIBUTED_REQUIRE_OFI: "1"
