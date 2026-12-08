@@ -16,7 +16,7 @@ NATIVE_VERSIONS = {
     "transformer-engine": "2.17.0",
     "deep-gemm": "2.6.1",
     "nv-grouped-gemm": "1.1.4.post8",
-    "emerging-optimizers": "0.2.0",
+    "emerging-optimizers": "0.4.0",
     "flash-linear-attention": "0.5.2",
     "causal-conv1d": "1.7.0",
     "fast-hadamard-transform": "1.1.0",
@@ -195,6 +195,7 @@ def check_gpu():
     import torch
     import transformer_engine.pytorch as te
     from emerging_optimizers.orthogonalized_optimizers.muon import get_muon_scale_factor
+    from emerging_optimizers.orthogonalized_optimizers.muon_utils import newton_schulz
     from fast_hadamard_transform import hadamard_transform
     from fla.ops.kda.gate import fused_kda_gate
     from flash_attn_3.flash_attn_interface import flash_attn_func
@@ -216,7 +217,17 @@ def check_gpu():
     x = torch.randn(8, 64, device="cuda", dtype=torch.bfloat16, requires_grad=True)
     layer(x).float().sum().backward()
     assert x.grad is not None and torch.isfinite(x.grad).all()
-    assert get_muon_scale_factor(64, 64, mode="moonlight") == 1.6
+    assert get_muon_scale_factor(64, 64, mode="spectral") == 8.0
+
+    # Batched Newton-Schulz must match the per-matrix result. TF32 kernels differ
+    # between the batched and 2D paths, so compare at full fp32 precision.
+    precision = torch.get_float32_matmul_precision()
+    torch.set_float32_matmul_precision("highest")
+    grads = torch.randn(3, 64, 96, device="cuda")
+    batched = newton_schulz(grads, steps=5, coefficient_type="quintic")
+    single = torch.stack([newton_schulz(g, steps=5, coefficient_type="quintic") for g in grads])
+    torch.testing.assert_close(batched, single, rtol=1e-4, atol=1e-4)
+    torch.set_float32_matmul_precision(precision)
 
     assert nixl._bindings.__name__ == "nixl_cu13._bindings", nixl._bindings.__name__
     agent = nixl.nixl_agent("megatron-smoke", nixl.nixl_agent_config(backends=[]))
