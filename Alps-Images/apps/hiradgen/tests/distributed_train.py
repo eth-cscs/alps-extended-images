@@ -129,7 +129,7 @@ class TrainingObserver:
         self.manager = manager
         self.checkpoint_dir = checkpoint_dir
         self.model = None
-        self.ddp = None
+        self.bucket_sizes = []
         self.loaded_images = None
         self.restored_model = False
         self.restored_optimizer = False
@@ -185,13 +185,22 @@ class TrainingObserver:
 
     def gradients(self, original, model, *args, **kwargs):
         require(isinstance(model, DistributedDataParallel), "Trainer did not use real DDP")
-        self.ddp = model
-        gradients = [parameter.grad for parameter in model.parameters() if parameter.grad is not None]
+        parameters = [parameter for parameter in model.parameters() if parameter.requires_grad]
+        require(all(parameter.grad is not None for parameter in parameters),
+                "A trainable parameter did not receive a gradient")
+        gradients = [parameter.grad for parameter in parameters]
         require(bool(gradients), "Training produced no parameter gradients")
         norm = torch.nn.utils.get_total_norm(gradients, error_if_nonfinite=True)
         require(norm.item() > 0, "Training produced only zero gradients")
         require(sum(value.numel() * value.element_size() for value in gradients) > model.bucket_bytes_cap,
                 "Model is too small to exercise multiple production DDP buckets")
+        # Gradient views expose live buckets; DDP's logging can lag a short resume.
+        require(model.gradient_as_bucket_view, "Bucket observation requires DDP gradient views")
+        buckets = {}
+        for gradient in gradients:
+            storage = gradient.untyped_storage()
+            buckets[storage.data_ptr()] = storage.nbytes()
+        self.bucket_sizes = sorted(buckets.values())
         self.gradient_checks += 1
         return original(model, *args, **kwargs)
 
@@ -223,7 +232,7 @@ class TrainingObserver:
         require(final_digest != self.initial_digest, "Optimizer did not update model weights")
         steps = torch.stack([value["step"] for value in self.optimizer.state.values()]).cpu().tolist()
         require(set(steps) == {self.args.steps}, f"Optimizer step counters were not restored: {set(steps)}")
-        bucket_sizes = [int(value) for value in self.ddp._get_ddp_logging_data()["bucket_sizes"].split(",")]
+        bucket_sizes = self.bucket_sizes
         require(len(bucket_sizes) > 1, "DDP did not create multiple gradient buckets")
         images = self.args.steps * self.manager.world_size
         model_path = self.checkpoint_dir / f"{type(self.model).__name__}.0.{images}.pt"

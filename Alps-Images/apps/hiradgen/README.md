@@ -18,6 +18,7 @@ Compatibility patches are under [patches/](patches/):
 - The local `anemoi-transform` build (`0.5.2+alps.pandas3`) permits pandas 3 and fixes station-altitude assignment for its copy-on-write behavior.
 - The local `covjsonkit` build (`0.2.28+alps.pandas3`) permits pandas 3 for Earthkit's CoverageJSON support.
 - A HiRAD dataset patch preserves the channel axis when loading a single static field.
+- A HiRAD trainer patch avoids repeated distributed initialization, uses Torch's current buffer-sync argument, and detaches loss metrics before aggregation.
 
 Earthkit 0.x retains the field API required by these Anemoi releases.
 The official ECMWF binary bundle supplies native ecCodes 2.47.3, CLI tools under `/opt/eccodes/bin`, and embedded samples and definitions.
@@ -47,6 +48,8 @@ The single-GPU checks do not need external datasets and do not measure forecast 
 
 The distributed-training test runs `/opt/tests/hiradgen/distributed_train.sh` once per Slurm task, with its rank layout and time limit configured in [ci.yaml](ci.yaml).
 It generates deterministic node-local Anemoi/Zarr regular-grid fixtures and exercises the real `hirad.training.train` entry point, DDP, Adam, and checkpoint code without private datasets or downloaded weights.
+The CI models disable unused-parameter detection with `training.perf.find_unused_parameters=false`; the driver checks that every trainable parameter receives a gradient.
+Other training configurations retain upstream's default detection; use the Hydra override `+training.perf.find_unused_parameters=false` only when all trainable parameters participate in every step.
 The launcher runs fresh and resumed regression training, then fresh diffusion training conditioned on the regression checkpoint and resumed diffusion training.
 The driver checks rank/host/GPU placement, distinct rank inputs, finite losses and gradients, nonzero synchronized parameter updates, and restored optimizer state and training counters.
 CI requires the image's `AWS Libfabric` NCCL network implementation with the CXI provider; missing OFI support must fail rather than fall back to TCP.

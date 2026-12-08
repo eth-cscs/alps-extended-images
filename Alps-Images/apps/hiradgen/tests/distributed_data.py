@@ -152,6 +152,8 @@ def training_config(
         cfg.training.perf.songunet_checkpoint_level = 0
         cfg.training.perf.use_apex_gn = False
         cfg.training.perf.torch_compile = False
+        # Both CI models use every trainable parameter; the observer checks this.
+        cfg.training.perf.find_unused_parameters = False
         cfg.training.perf.profile_mode = False
         cfg.training.io.checkpoint_dir = str((work_dir / stage).resolve())
         # Periodic work is never reached; the real trainer still saves at done.
