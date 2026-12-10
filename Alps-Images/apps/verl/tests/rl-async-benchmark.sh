@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+
 export MODEL_NAME="Apertus-8B-Instruct-2509"
 export MODEL_REPO="swiss-ai"
 
@@ -333,17 +335,9 @@ if [ $SLURM_PROCID -eq 0 ]; then
         --num-gpus=4 \
         --disable-usage-stats
 
-    while true; do
-            alive_nodes=$(ray status | awk "/Active:/{flag=1;next}/Pending:/{flag=0}flag" | grep "node_" | wc -l)
-            if ! [[ "$alive_nodes" =~ ^[0-9]+$ ]]; then
-                alive_nodes=0
-            fi
-            if [ "$alive_nodes" -ge "$SLURM_JOB_NUM_NODES" ]; then
-                break
-            fi
-            echo "Waiting for all nodes to join [$alive_nodes/$SLURM_JOB_NUM_NODES]"
-            sleep 5
-    done
+    # CLI status can initially contain no nodes; query actual GCS membership.
+    python3 "${script_dir}/wait_for_ray.py" \
+        --address "${RAY_ADDRESS}" --nodes "${SLURM_JOB_NUM_NODES}"
 
     HYDRA_FULL_ERROR=1 python -m verl.experimental.fully_async_policy.fully_async_main \
         --config-path ${TRAINING_CONFIG} \

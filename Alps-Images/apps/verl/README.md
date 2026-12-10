@@ -10,3 +10,5 @@ The head creates a job-scoped authentication token with mode `0600` before start
 Slurm broadcasts the token to node-local files with owner-only permissions before publishing the job-specific head address.
 All Ray nodes and the training driver use token authentication through `RAY_AUTH_TOKEN_PATH` rather than inherited or home-directory credentials.
 Each process removes its local token file when it exits.
+After starting the head, [tests/wait_for_ray.py](tests/wait_for_ray.py) waits up to five minutes for all allocated nodes to register as alive before training starts.
+It queries Ray's node API rather than parsing autoscaler CLI output, so an initially incomplete cluster does not abort the benchmark.
