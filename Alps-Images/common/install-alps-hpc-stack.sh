@@ -281,10 +281,12 @@ build_libfabric_common() {
     git reset --hard "${LIBFABRIC_COMMIT}"
     apply_patch_if_set "${LIBFABRIC_PATCH}"
     ./autogen.sh
+    # EFA is not used on Alps; vendor RDMA headers must not auto-enable it.
     ./configure --prefix="${LIBFABRIC_PREFIX}" \
         "$@" \
         --enable-xpmem=/usr \
-        --enable-cxi
+        --enable-cxi \
+        --disable-efa
     make -j"$(make_jobs)"
     make install
 

@@ -94,11 +94,14 @@ jobs:
                           if isinstance(script, str):
                               subprocess.run(['bash', '-n'], input=script, text=True, check=True)
 
-          # GitHub workflows with shell steps of their own
-          for path in ['.github/workflows/collect-rl-runs.yml']:
+          # Parse local GitHub workflows and check their inline shell steps.
+          for path in [
+              '.github/workflows/collect-rl-runs.yml',
+              '.github/workflows/cscs-review.yml',
+          ]:
               data = yaml.safe_load(Path(path).read_text())
               for job in data['jobs'].values():
-                  for step in job['steps']:
+                  for step in job.get('steps', []):
                       if 'run' in step:
                           subprocess.run(['bash', '-n'], input=step['run'], text=True, check=True)
           PY

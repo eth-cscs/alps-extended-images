@@ -1661,8 +1661,7 @@ anchor = "add_library(rccl_common OBJECT ${HIP_COMMON_SOURCES})"
 if anchor not in src:
     sys.exit(f"rccl_common anchor not found in {path}")
 targets = os.environ["RCCL_TESTS_GPU_TARGETS"].replace(";", ",")
-# Keep -x and its language joined: CMake de-duplicates standalone -x tokens
-# against upstream HIP options, potentially consuming --offload-arch as a language.
+# Join -x to its language so CMake cannot de-duplicate it independently.
 addition = (
     anchor
     + f"\ntarget_compile_options(rccl_common PRIVATE -xhip --offload-arch={targets}"
