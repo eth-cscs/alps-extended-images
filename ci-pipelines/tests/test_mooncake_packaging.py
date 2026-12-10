@@ -29,6 +29,9 @@ def wheel_source(root, files):
         '[project]\nname = "mooncake-transfer-engine"\n'
         'version = "0.3.13.post1"\n'
         'description = "A KVCache-centric Disaggregated Architecture for large-scale LLM inference and training."\n'
+        'authors = [\n'
+        '  {name = "Mooncake contributors"},\n'
+        ']\n\n'
         '[tool.setuptools.packages.find]\ninclude = ["mooncake*"]\n'
         '[tool.setuptools.package-data]\nmooncake = ["*.so"]\n'
     )
