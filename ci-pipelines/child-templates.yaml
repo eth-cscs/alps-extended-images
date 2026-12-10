@@ -187,7 +187,7 @@ include:
       "CSCS_ALPS_GIT_COMMIT_SHORT"
     ]'
 
-# CUDA base environment variable smoke test.
+# CUDA base environment overrides and the NCCL library selected by PyTorch.
 .child-cuda-base-env-test-template:
   stage: test-base
   extends: [.container-runner-clariden-gh200, .child-slurm-template]
@@ -201,6 +201,33 @@ include:
       test "${NVSHMEM_REMOTE_TRANSPORT:-}" = "libfabric"
       test "${NVSHMEM_LIBFABRIC_PROVIDER:-}" = "cxi"
       test "${NCCL_VERSION:-}" = "dummy"
+      # Keep the intentional override above; read the build record only in this subprocess.
+      (
+        source /opt/alps/env/alps-versions.env
+        python3 - <<'PY'
+      import ctypes
+      import os
+
+      # Torch's CUDA preloader can select a vendor wheel before the system library.
+      import torch
+
+      recorded = os.environ["NCCL_VERSION"]
+      major, minor, patch = map(int, recorded.split("-", 1)[0].split("."))
+      expected = major * 10000 + minor * 100 + patch
+      library = ctypes.CDLL("libnccl.so.2")
+      library.ncclGetVersion.argtypes = [ctypes.POINTER(ctypes.c_int)]
+      library.ncclGetVersion.restype = ctypes.c_int
+      loaded = ctypes.c_int()
+      status = library.ncclGetVersion(ctypes.byref(loaded))
+      if status != 0:
+          raise RuntimeError(f"ncclGetVersion failed with status {status}")
+      if loaded.value != expected:
+          raise RuntimeError(
+              f"Torch loaded NCCL {loaded.value}, but the Alps base records {recorded}"
+          )
+      print(f"Loaded NCCL matches Alps base {recorded}: OK (Torch {torch.__version__})")
+      PY
+      )
   variables:
     SLURM_JOB_NUM_NODES: 1
     SLURM_NTASKS: 1

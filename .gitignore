@@ -3,6 +3,12 @@
 .podman-storage/
 __pycache__/
 *.py[cod]
+*.env
+# Repository profiles, runtime defaults and example recipes are source files.
+!Alps-Images/**/profile.env
+!Alps-Images/common/alps-*.env
+!Alps-Images/NGC/alps-runtime.*.env
+!Alps-Images/ROCm/alps-runtime.*.env
+!Alps-Images/apps/*/example/**/*.env
 generated-child-pipeline.yaml
 ci-generator-image.env
-*.env

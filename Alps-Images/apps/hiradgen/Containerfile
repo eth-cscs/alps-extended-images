@@ -1,0 +1,71 @@
+# syntax=docker/dockerfile:1
+
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+COPY Alps-Images/common/package-helpers.sh /opt/alps/package-helpers.sh
+
+# UDUNITS is required by Anemoi's cfunits; ECMWF native tools come from its wheels.
+RUN set -eux; \
+    source /opt/alps/package-helpers.sh; \
+    apt_get update; \
+    apt_get install -y --no-install-recommends \
+      ca-certificates \
+      git \
+      curl \
+      libudunits2-0; \
+    rm -rf /var/lib/apt/lists/*
+
+# Keep dependency/metadata patches ahead of the independent HiRAD source layer.
+COPY Alps-Images/apps/hiradgen/sources/requirements.txt /opt/alps/hiradgen-requirements.txt
+COPY Alps-Images/apps/hiradgen/sources/install-python-deps.sh /opt/alps/install-hiradgen-python-deps.sh
+COPY Alps-Images/apps/hiradgen/patches/meteodata-lab/ /opt/alps/hiradgen-patches/meteodata-lab/
+COPY Alps-Images/apps/hiradgen/patches/anemoi-transform/ /opt/alps/hiradgen-patches/anemoi-transform/
+COPY Alps-Images/apps/hiradgen/patches/covjsonkit/ /opt/alps/hiradgen-patches/covjsonkit/
+RUN bash /opt/alps/install-hiradgen-python-deps.sh
+
+ENV PATH="/opt/eccodes/bin:${PATH}"
+
+# Keep source changes independent from the expensive dependency layer. The
+# upstream project declares no dependencies and omits explicit YAML package
+# data: editable installation preserves Hydra configs and source launchers.
+COPY Alps-Images/apps/hiradgen/patches/hiradgen/ /opt/alps/hiradgen-patches/hiradgen/
+ARG HIRADGEN_REPO=https://github.com/MeteoSwiss/HiRAD-Gen.git
+ARG HIRADGEN_COMMIT=7e37066eb42f405e23f333cd9c4f3beb5ed22626
+RUN set -eux; \
+    source /opt/alps/package-helpers.sh; \
+    git init /opt/hiradgen; \
+    git -C /opt/hiradgen remote add origin "${HIRADGEN_REPO}"; \
+    git -C /opt/hiradgen fetch --depth 1 origin "${HIRADGEN_COMMIT}"; \
+    git -C /opt/hiradgen checkout --detach FETCH_HEAD; \
+    test "$(git -C /opt/hiradgen rev-parse HEAD)" = "${HIRADGEN_COMMIT}"; \
+    git -C /opt/hiradgen apply /opt/alps/hiradgen-patches/hiradgen/*.patch; \
+    pip_install python3 --no-cache-dir --no-deps --no-build-isolation -e /opt/hiradgen; \
+    chmod -R a+rX /opt/hiradgen
+
+WORKDIR /opt/hiradgen
+
+COPY Alps-Images/apps/hiradgen/tests/ /opt/tests/hiradgen/
+RUN chmod -R a+rX /opt/tests/hiradgen
+
+ARG OCI_SOURCE="unknown"
+ARG OCI_REVISION="unknown"
+ARG OCI_CREATED="unknown"
+ARG OCI_DESCRIPTION="unknown"
+ARG CSCS_ALPS_GIT_COMMIT_SHORT="unknown"
+
+# Podman needs a RUN boundary to refresh cached labels after ARG-only changes.
+RUN : "${OCI_SOURCE}" "${OCI_REVISION}" "${OCI_CREATED}" \
+      "${OCI_DESCRIPTION}" "${CSCS_ALPS_GIT_COMMIT_SHORT}"
+
+LABEL org.opencontainers.image.source="${OCI_SOURCE}" \
+      org.opencontainers.image.revision="${OCI_REVISION}" \
+      org.opencontainers.image.created="${OCI_CREATED}" \
+      org.opencontainers.image.description="${OCI_DESCRIPTION}" \
+      com.cscs.alps.git.repo="${OCI_SOURCE}" \
+      com.cscs.alps.git.commit="${OCI_REVISION}" \
+      com.cscs.alps.git.commit_short="${CSCS_ALPS_GIT_COMMIT_SHORT}" \
+      org.opencontainers.image.hiradgen.source="${HIRADGEN_REPO}" \
+      org.opencontainers.image.hiradgen.revision="${HIRADGEN_COMMIT}"

@@ -1,0 +1,30 @@
+# Covjsonkit 0.2.28 uses public Timestamp, to_datetime and to_timedelta APIs.
+# Validate its pandas 3 compatibility with an encoded xarray time-series round trip.
+# Keep the patched build identifiable; remove this when upstream supports pandas 3.
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -25,9 +25,9 @@ markers = ["data: uses test data (deselect with '-m \"not data\"')",]
+ 
+ [project]
+ name = "covjsonkit"
+-version = "0.2.28"
++version = "0.2.28+alps.pandas3"
+ dependencies = [
+-    "pandas<3",
++    "pandas<4",
+     "orjson",
+     "xarray",
+     "covjson-pydantic",
+--- a/requirements.txt
++++ b/requirements.txt
+@@ -1,4 +1,4 @@
+-pandas<3
++pandas<4
+ orjson
+ xarray
+ covjson-pydantic
+--- a/covjsonkit/version.py
++++ b/covjsonkit/version.py
+@@ -1 +1 @@
+-__version__ = "0.2.28"
++__version__ = "0.2.28+alps.pandas3"

@@ -20,6 +20,8 @@ CUDA images run on Clariden GH200; ROCm images run on Beverin MI300.
 ### CUDA Base Images
 
 Each variant corresponds to an NGC CUDA container extended with the Alps HPC stack:
+The CUDA bases install Debian NCCL packages and a matching `nvidia-nccl-cu<major>` Python wheel from the same source, so Python preloaders cannot select an older vendor library.
+The CUDA base environment test imports Torch before checking the loaded NCCL version against `/opt/alps/env/alps-versions.env`.
 
 | Image | NGC Base | Use Case |
 |---------|----------|----------|
@@ -31,6 +33,7 @@ Each variant corresponds to an NGC CUDA container extended with the Alps HPC sta
 | `nemo-cuda:25.11.01-alps7-dev`     | `nvcr.io/nvidia/nemo:25.11.01`                 | Speech & language model training  |
 | `nemo-cuda:26.02-alps7-dev`        | `nvcr.io/nvidia/nemo:26.02`                    | Speech & language model training  |
 | `physicsnemo-cuda:25.11-alps7-dev` | `nvcr.io/nvidia/physicsnemo/physicsnemo:25.11` | Physics-informed neural networks  |
+| `physicsnemo-cuda:26.11-alps7-dev` | `nvcr.io/nvidia/physicsnemo/physicsnemo:26.11` | Physics-informed neural networks and HiRAD-Gen on GH200 |
 
 ### ROCm Base Images
 
@@ -51,13 +54,15 @@ CUDA app variants are available for the listed workloads; ROCm app variants are 
 | `apertus-1p5-cuda:alps7-dev` | `pytorch-cuda:26.02-py3` | Megatron-LM distributed LLM pretraining |
 | `apertus-2-cuda:alps7-dev`   | `pytorch-cuda:26.02-py3` | Multi-model ML benchmark suite (pplx-garden, DeepEP, quack-kernels) |
 | `sfttrainer-cuda:alps7-dev`  | `pytorch-cuda:26.02-py3` | Supervised fine-tuning trainer image |
-| `verl-cuda:alps7-dev`        | `pytorch-cuda:26.02-py3` | VeRL reinforcement learning workloads |
+| `verl-cuda:alps7-dev`        | `pytorch-cuda:26.02-py3` | [VeRL](Alps-Images/apps/verl/README.md) reinforcement learning workloads |
 | `vllm-cuda:alps7-dev`        | `pytorch-cuda:26.07-py3` | vLLM serving workloads built from source (v0.31.0, Torch 2.13 stable-libtorch APIs), with UCCL-EP and Mooncake CXI KV transfer over Slingshot CXI |
 | `vllm-rocm:alps7-dev`        | `pytorch-rocm:rocm10.0-ubuntu24.04-py3.12-torch2.13` | vLLM serving workloads built from source for ROCm/MI300 (v0.31.0), with AITER, UCCL-EP, and Mooncake CXI KV transfer over Slingshot CXI |
+| `hiradgen-cuda:alps7-dev` | `physicsnemo-cuda:26.11` | [HiRAD-Gen](Alps-Images/apps/hiradgen/README.md) atmospheric downscaling with regression and diffusion models on GH200 |
 
 ## HPC Stack Components
 
 The base installers use shared defaults from `common/alps-stack-versions.env`, shared build primitives from `common/install-alps-hpc-stack.sh`, plus family-specific wrappers from `NGC/` or `ROCm/`.
+The CUDA installer detects the selected toolkit's major version once with `nvcc` and reuses it for NCCL and NVSHMEM Python wheels.
 They purge preinstalled generic network-stack packages/files where appropriate, then build and install the following libraries.
 Shared primitives export `LIBFABRIC_PREFIX`, `UCX_PREFIX`, `UCC_PREFIX`, `OMPI_PREFIX`, and `HWLOC_PREFIX`; shared aws-ofi plugin logic is configured by the family wrappers with CUDA or ROCm support.
 Libfabric explicitly disables the unused AWS EFA provider while retaining CXI for Slingshot.

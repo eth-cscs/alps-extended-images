@@ -28,6 +28,10 @@ NODE_IP="${NODE_IP:-${NODE_NAME}}"
 export HEAD_NODE HEAD_IP RAY_PORT MASTER_PORT NUM_NODES WORLD_SIZE FAIL_FILE
 export RAY_TMPDIR="/tmp/ray-${SLURM_JOB_ID:-ci}-${NODE_ID}"
 export RAY_DEDUP_LOGS="0"
+# All nodes and the driver use the head's private token on the shared run directory.
+export RAY_AUTH_MODE=token
+export RAY_AUTH_TOKEN_PATH="${RUN_DIR}/ray-auth-token"
+unset RAY_AUTH_TOKEN
 
 if [[ -d /opt/aiter-jit ]]; then
     export AITER_JIT_DIR="${AITER_JIT_DIR:-/opt/aiter-jit}"
@@ -40,6 +44,9 @@ cleanup() {
         touch "${DONE_FILE}"
     fi
     ray stop --force >/dev/null 2>&1 || true
+    if [[ "${NODE_ID}" == "0" ]]; then
+        rm -f -- "${RAY_AUTH_TOKEN_PATH}"
+    fi
     exit "${rc}"
 }
 trap cleanup EXIT
@@ -67,6 +74,15 @@ PY
 rm -rf "${RAY_TMPDIR}"
 if [[ "${NODE_ID}" == "0" ]]; then
     rm -f "${DONE_FILE}" "${FAIL_FILE}"
+    # Explicit 0600 permissions also exclude inherited directory ACL access.
+    python3 - <<'PY'
+import os
+import secrets
+
+fd = os.open(os.environ["RAY_AUTH_TOKEN_PATH"], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+with os.fdopen(fd, "w") as token_file:
+    print(secrets.token_hex(32), file=token_file)
+PY
     ray start \
         --head \
         --node-ip-address="${NODE_IP}" \

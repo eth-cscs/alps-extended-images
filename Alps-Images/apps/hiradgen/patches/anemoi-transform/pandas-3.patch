@@ -1,0 +1,31 @@
+From: Alps extended images maintainers
+Subject: [PATCH] Support pandas 3 copy-on-write in station altitude filling
+
+Applies to the SHA256-pinned anemoi-transform 0.5.2 sdist. pandas 3 makes
+Series.values views read-only under copy-on-write. Assign through the owning
+DataFrame instead; positional indexing preserves the existing behavior with
+non-default and duplicate row labels. This also works with pandas 2.
+
+This patch only relaxes the pandas bound. Earthkit 1 requires a separate,
+coordinated runtime API migration; do not relax its bounds independently.
+
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -40,7 +40,7 @@
+   "earthkit-meteo>=0.4.1,<1",
+   "earthkit-regrid>=0.4,<1",
+   "healpy",
+-  "pandas<3",
++  "pandas<4",
+   # https://github.com/ecmwf/anemoi-transform/issues/345
+   "pyproj<3.8",
+ ]
+--- a/src/anemoi/transform/filters/tabular/fill_heights.py
++++ b/src/anemoi/transform/filters/tabular/fill_heights.py
+@@ -87,5 +87,5 @@
+             lats[nan_idxs],
+             lons[nan_idxs],
+         )
+-        obs_df[self.station_altitude].values[nan_idxs] = fill_heights
++        obs_df.iloc[nan_idxs, obs_df.columns.get_loc(self.station_altitude)] = fill_heights
+         return obs_df
