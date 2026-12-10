@@ -13,6 +13,46 @@ import sys
 import tempfile
 
 
+def check_optimizer_source(root, versions):
+    """Require the expected optimizer version and source for each Primus stack."""
+    if versions['torch'].startswith('2.14.0+rocm10.1.0'):
+        version, revision = '0.4.0', '925e1bfe32b37f5e3d52afdbeb24cfaf2df85c00'
+    else:
+        assert versions['torch'].startswith('2.10.0+git94c6e04'), versions
+        version, revision = '0.3.1', '1f29ffd2acbf047f3dd3efdd8e9469d9305a8f77'
+    assert versions['emerging-optimizers'] == version, versions
+    receipt = (root / 'optimizer-source.txt').read_text().split()
+    assert receipt == ['https://github.com/NVIDIA-NeMo/Emerging-Optimizers.git', revision], receipt
+
+
+def check_optimizer_gpu(torch):
+    """Cover batched and Chonk Newton–Schulz paths, including zero and tiny inputs."""
+    from emerging_optimizers.orthogonalized_optimizers.muon_utils import newton_schulz, newton_schulz_tp
+
+    generator = torch.Generator(device='cuda').manual_seed(123)
+    normal = torch.randn(32, 48, device='cuda', dtype=torch.float32, generator=generator)
+    grads = torch.stack((normal, normal * 1e-18, torch.zeros_like(normal)))
+    precision = torch.get_float32_matmul_precision()
+    try:
+        torch.set_float32_matmul_precision('highest')
+        expected = torch.stack([
+            newton_schulz(grad, steps=5, coefficient_type='polar_express', eps=1e-15)
+            for grad in grads
+        ])
+        batched = newton_schulz(grads, steps=5, coefficient_type='polar_express')
+        tp1 = torch.stack([
+            newton_schulz_tp(grad, steps=5, coefficient_type='polar_express')
+            for grad in grads
+        ])
+        assert torch.isfinite(expected).all().item()
+        assert expected[1].abs().max().item() > 1e-3
+        for result in (batched, tp1):
+            torch.testing.assert_close(result, expected, rtol=1e-4, atol=1e-4)
+            assert torch.count_nonzero(result[2]).item() == 0
+    finally:
+        torch.set_float32_matmul_precision(precision)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--metadata-only',action='store_true')
@@ -27,8 +67,7 @@ def main():
     assert Path(spec.origin).resolve().is_relative_to(source), spec.origin
     versions={name:metadata.version(name) for name in ('torch','triton','transformer-engine','amd-aiter',
         'primus-turbo','emerging-optimizers','flash-linear-attention','fla-core','causal-conv1d')}
-    assert versions['torch'].startswith(('2.10.0+git94c6e04','2.14.0+rocm10.1.0')), versions
-    assert versions['emerging-optimizers']=='0.3.1', versions
+    check_optimizer_source(root, versions)
     assert versions['flash-linear-attention']==versions['fla-core']=='0.5.2'
     assert versions['causal-conv1d']=='1.5.0.post8'
     original=json.loads((root/'vendor/manifest.json').read_text())
@@ -52,6 +91,8 @@ def main():
     import torch
     assert torch.cuda.is_available()
     assert torch.cuda.get_device_properties(0).gcnArchName.startswith('gfx942')
+    if versions['emerging-optimizers'] == '0.4.0':
+        check_optimizer_gpu(torch)
     assert os.environ['DEBUG_CLR_AQL_DEV_QUEUE']=='0'
     assert os.environ['NCCL_P2P_DISABLE']=='1'
     assert os.environ['NCCL_NET']=='AWS Libfabric'
@@ -168,7 +209,7 @@ def main():
     print(json.dumps(dict(status='passed',versions=versions,gpu=torch.cuda.get_device_name(),
         compute_units=torch.cuda.get_device_properties(0).multi_processor_count,
         attention_accuracy=attention_accuracy,
-        scope='Source/adapter identity, reference Turbo pointer GEMM fwd/dgrad/fused wgrad, CPU storage lifetime and AITER attention forward/backward; not training/restart acceptance.'),indent=2))
+        scope='Source/adapter identity, 26.8 Newton–Schulz, reference Turbo pointer GEMM fwd/dgrad/fused wgrad, CPU storage lifetime and AITER attention forward/backward; not training/restart acceptance.'),indent=2))
 
 
 if __name__=='__main__':

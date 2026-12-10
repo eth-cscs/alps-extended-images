@@ -208,6 +208,12 @@ def test_primus_app_uses_canonical_base_and_self_contained_tests(suffix, version
     assert fields[0] == base
     recipe = 'Containerfile.megatron.primus268' if suffix == '268' else 'Containerfile.megatron.primus'
     assert fields[1] == f'Alps-Images/apps/apertus-2/{recipe}'
+    copy_paths = [line.split()[1] for line in (ROOT/fields[1]).read_text().splitlines()
+                  if line.startswith('COPY ') and '/patches/' in line.split()[1]]
+    assert copy_paths == ([
+        'Alps-Images/apps/apertus-2/patches/primus268/megatron/',
+        'Alps-Images/apps/apertus-2/patches/primus268/uccl/',
+    ] if suffix == '268' else [])
     script = bash(f'manual-build/manual-build.sh app apertus-2 {variant}').stdout
     assert f'--build-arg BASE_IMAGE="{base}"' in script
     tests = yaml.safe_load((ROOT/'Alps-Images/apps/apertus-2/ci.yaml').read_text())['tests'][variant]
@@ -261,7 +267,8 @@ def test_reference_adapter_is_exact_and_version_gated(tmp_path, turbo, torch, mo
     root = tmp_path/'install'
     root.mkdir()
     shutil.copytree(app/'sources/primus/vendor',root/'vendor')
-    shutil.copytree(app/'patches/primus',root/'patches')
+    if modified:
+        shutil.copytree(app/'patches/primus268/megatron',root/'patches')
     source=tmp_path/'megatron'
     source_installer().install(root/'vendor',source)
     path=app/'sources/primus/prepare-source.py'
@@ -284,7 +291,7 @@ def test_primus_app_hash_covers_archive_gate_patch_and_tests(tmp_path):
     command='source ci-pipelines/helpers/meta.sh; app_refs apertus-2 megatron-primus268-rocm'
     before=bash(command,cwd=tmp_path).stdout.split()
     paths=('sources/primus/vendor/megatron-source.tar.gz','sources/primus/kda-gate.py',
-           'patches/primus/0001-turbo051-private-api-imports.patch','tests/primus/check-stack.py')
+           'patches/primus268/megatron/0001-turbo051-private-api-imports.patch','tests/primus/check-stack.py')
     for name in paths:
         path=tmp_path/'Alps-Images/apps/apertus-2'/name
         original=path.read_bytes()
@@ -433,12 +440,20 @@ def test_primus_inputs_follow_existing_hash_scopes(tmp_path):
     inputs.append((tmp_path/'Alps-Images/ROCm/sources/primus/check-compute.py',
                    {'rocm_base_refs primus 26.3', 'rocm_base_refs primus 26.8',
                     'app_refs apertus-2 megatron-primus263-rocm', 'app_refs apertus-2 megatron-primus268-rocm'}))
+    app_patches = tmp_path/'Alps-Images/apps/apertus-2/patches'
+    for path, app in (
+        ('rocm/uccl/0001-alps-cxi-rocm-ep.patch', 'megatron-rocm'),
+        ('primus268/megatron/primus268-source-hashes.json', 'megatron-primus268-rocm'),
+        ('primus268/uccl/0001-alps-cxi-rocm-ep.patch', 'megatron-primus268-rocm'),
+    ):
+        assert (app_patches/path).is_file()
+        inputs.append((app_patches/path, {'app_refs apertus-2 '+app}))
     for path, expected in inputs:
         if not path.is_file():
             continue
         original=path.read_text()
         try:
-            path.write_text(original+'\n# private MPI4 invalidation probe\n')
+            path.write_text(original+'\n# content-invalidation probe\n')
             after=refs()
             changed={cmd for cmd in commands if before[cmd]!=after[cmd]}
             assert changed == expected, path

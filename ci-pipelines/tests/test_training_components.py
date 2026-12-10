@@ -163,9 +163,9 @@ def test_history_corrections_preserve_cleanup_order_and_native_positional_api():
 def test_primus268_uses_minimal_patch_without_changing_legacy_compiler_support():
     """The exact10.1 codegen ablation justifies removal only from this selected target."""
     recipe = (APP / 'Containerfile.megatron.primus268').read_text()
-    assert 'COPY Alps-Images/apps/apertus-2/patches/rocm/uccl-primus268/' in recipe
+    assert 'COPY Alps-Images/apps/apertus-2/patches/primus268/uccl/' in recipe
     assert 'COPY Alps-Images/apps/apertus-2/patches/rocm/uccl/ /' not in recipe
-    selected = (APP / 'patches/rocm/uccl-primus268/0001-alps-cxi-rocm-ep.patch').read_text()
+    selected = (APP / 'patches/primus268/uccl/0001-alps-cxi-rocm-ep.patch').read_text()
     legacy = (APP / 'patches/rocm/uccl/0001-alps-cxi-rocm-ep.patch').read_text()
     for name in ('ep/bench/utils.py', 'ep/include/ep_configs.cuh',
                  'ep/src/internode.cu', 'ep/src/internode_ll.cu'):
@@ -178,10 +178,54 @@ def test_primus268_uses_minimal_patch_without_changing_legacy_compiler_support()
 
 def test_primus268_installs_ownership_patch_before_build_and_checks_the_result():
     recipe = (APP / 'Containerfile.megatron.primus268').read_text()
-    patch = ('COPY Alps-Images/apps/apertus-2/patches/rocm/uccl/'
-             '0002-preserve-torch-resource-ownership.patch /opt/alps/apertus2-rocm/patches/uccl/')
-    assert recipe.index(patch) < recipe.index('RUN bash /opt/alps/apertus2-primus/install-components.sh uccl')
+    build = recipe.index('RUN bash /opt/alps/apertus2-primus/install-components.sh uccl')
+    assert recipe.index('patches/primus268/uccl/ /opt/alps/apertus2-rocm/patches/uccl/') < build
+    assert recipe.index('sources/primus/uccl-268-pins.sh /opt/alps/apertus2-rocm/versions.env') < build
+    assert '0002-preserve-torch-resource-ownership.patch' not in recipe
+    patch = (APP / 'patches/primus268/uccl/0002-preserve-torch-stream-ownership.patch').read_text()
+    assert '+            comm_stream_ptr=int(self._comm_stream.cuda_stream),' in patch
+    assert '+           nb::arg("num_local_ranks") = -1, nb::arg("comm_stream_ptr") = 0)' in patch
+    assert '+    if (owns_comm_stream && comm_stream != nullptr)' in patch
+    assert 'diff --git a/ep/src/uccl_proxy.cpp' not in patch
     assert 'python3 /opt/tests/apertus-2/primus/check-components.py' in recipe
+
+
+def test_primus268_pins_match_full_cuda_without_upgrading_legacy_recipes():
+    pins = APP.relative_to(ROOT) / 'sources'
+    bash(
+        f'set -euo pipefail; source "{pins}/megatron/versions.env"; '
+        'cuda_uccl="$UCCL_REPO $UCCL_REF"; cuda_optimizer="$EMERGING_OPTIMIZERS_REPO $EMERGING_OPTIMIZERS_REF"; '
+        f'source "{pins}/rocm/versions.env"; [[ "$UCCL_REF" == 52d4184* ]]; '
+        f'source "{pins}/primus/uccl-268-pins.sh"; [[ "$UCCL_REPO $UCCL_REF" == "$cuda_uccl" ]]; '
+        f'source "{pins}/primus/versions.env"; [[ "$EMERGING_OPTIMIZERS_REF" == 1f29ffd2* ]]; '
+        f'source "{pins}/primus/optimizer-268-pins.sh"; '
+        '[[ "$EMERGING_OPTIMIZERS_REPO $EMERGING_OPTIMIZERS_REF" == "$cuda_optimizer" ]]'
+    )
+    recipe = (APP / 'Containerfile.megatron.primus268').read_text()
+    assert recipe.index('sources/primus/optimizer-268-pins.sh') < recipe.index('install.sh dependencies-268')
+    legacy = (APP / 'Containerfile.megatron.primus').read_text()
+    assert 'install.sh dependencies\n' in legacy
+    assert 'optimizer-268-pins.sh' not in legacy and 'uccl-268-pins.sh' not in legacy
+
+
+@pytest.mark.parametrize(('torch_version', 'optimizer_version', 'revision'), [
+    ('2.10.0+git94c6e04', '0.3.1', '1f29ffd2acbf047f3dd3efdd8e9469d9305a8f77'),
+    ('2.14.0+rocm10.1.0', '0.4.0', '925e1bfe32b37f5e3d52afdbeb24cfaf2df85c00'),
+])
+def test_primus_optimizer_gate_requires_expected_version_and_receipt(tmp_path, torch_version, optimizer_version, revision):
+    spec = importlib.util.spec_from_file_location('check_primus_stack', APP / 'tests/primus/check-stack.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    versions = {'torch': torch_version, 'emerging-optimizers': optimizer_version}
+    repo = 'https://github.com/NVIDIA-NeMo/Emerging-Optimizers.git'
+    receipt = tmp_path / 'optimizer-source.txt'
+    receipt.write_text(f'{repo} {revision}\n')
+    module.check_optimizer_source(tmp_path, versions)
+    with pytest.raises(AssertionError):
+        module.check_optimizer_source(tmp_path, {**versions, 'emerging-optimizers': '0.2.0'})
+    receipt.write_text(f'{repo} {"0" * 40}\n')
+    with pytest.raises(AssertionError):
+        module.check_optimizer_source(tmp_path, versions)
 
 
 def component_module():
@@ -256,7 +300,9 @@ def test_preloaded_library_import_and_fresh_ldd_have_distinct_search_scopes(tmp_
     assert 'LD_LIBRARY_PATH' not in component_module().os.environ
 
 
-@pytest.mark.parametrize('relative', ['patches/rocm/uccl/0002-preserve-torch-resource-ownership.patch',
+@pytest.mark.parametrize('relative', ['patches/primus268/uccl/0002-preserve-torch-stream-ownership.patch',
+                                      'sources/primus/uccl-268-pins.sh',
+                                      'sources/primus/optimizer-268-pins.sh',
                                       'sources/primus/seed-aiter.py',
                                       'sources/primus/install-components.sh',
                                       'tests/primus/check-components.py'])
