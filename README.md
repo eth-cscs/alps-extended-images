@@ -14,6 +14,7 @@ This project rebuilds the relevant HPC networking stack — libfabric, NCCL/RCCL
 
 The resulting images are validated on multi-node Slurm allocations before being promoted to stable registries.
 CUDA images run on Clariden GH200; ROCm images run on Beverin MI300.
+Clariden CI tests use the `validation` Slurm partition; CUDA image builders run on Kubernetes and do not use Slurm partitions.
 
 ## Image Variants
 
