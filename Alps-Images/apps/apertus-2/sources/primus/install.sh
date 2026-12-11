@@ -12,7 +12,11 @@ export MAX_JOBS="${APERTUS_BUILD_JOBS:-4}" CMAKE_BUILD_PARALLEL_LEVEL="${APERTUS
 export ROCM_HOME="$ROCM_BUILD_PREFIX"
 export PATH="$ROCM_SDK_BIN:$ROCM_BUILD_PREFIX/llvm/bin:$PATH"
 case "${1:?installation group}" in
-    dependencies)
+    dependencies|dependencies-268)
+        if [[ "$1" == dependencies-268 ]]; then
+            # shellcheck source=Alps-Images/apps/apertus-2/sources/primus/optimizer-268-pins.sh
+            source "$root/optimizer-268-pins.sh"
+        fi
         python3 - <<'PYTHON'
 import json
 from pathlib import Path

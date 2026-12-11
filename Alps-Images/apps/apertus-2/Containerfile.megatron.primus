@@ -16,7 +16,6 @@ COPY Alps-Images/apps/apertus-2/sources/primus/vendor/ /opt/alps/apertus2-primus
 COPY Alps-Images/apps/apertus-2/sources/primus/install-source.py /opt/alps/apertus2-primus/install-source.py
 COPY Alps-Images/apps/apertus-2/sources/primus/build-share-storage.py /opt/alps/apertus2-primus/build-share-storage.py
 COPY Alps-Images/apps/apertus-2/sources/primus/prepare-source.py /opt/alps/apertus2-primus/prepare-source.py
-COPY Alps-Images/apps/apertus-2/patches/primus/ /opt/alps/apertus2-primus/patches/
 RUN bash /opt/alps/apertus2-primus/install.sh megatron
 COPY Alps-Images/apps/apertus-2/sources/primus/configs/ /opt/alps/apertus2-primus/configs/
 COPY Alps-Images/apps/apertus-2/sources/primus/reference.env /opt/alps/apertus2-primus/reference.env

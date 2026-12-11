@@ -37,7 +37,7 @@ def main():
 
     source = Path('/opt/uccl')
     revision = subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True).strip()
-    assert revision == '52d4184c89deb5631be6dac6a9b1c40896c9e26e', revision
+    assert revision == 'fdfd78fc3fc94600e11f992a6e189fd589bc4849', revision
     extension = Path(ep.__file__).resolve()
     assert 'site-packages/uccl/' in str(extension), extension
     assert extension.read_bytes() == (source / 'uccl' / extension.name).read_bytes()
@@ -48,7 +48,8 @@ def main():
     assert 'return self._comm_stream' in inspect.getsource(Buffer.get_comm_stream)
     assert '_record_stream_safe' in wrapper
     proxy = (source / 'ep/src/uccl_proxy.cpp').read_text()
-    assert 'proxy_->destroy(false);' in proxy
+    proxy_impl = (source / 'ep/src/proxy.cpp').read_text()
+    assert 'proxy_->destroy();' in proxy and 'free_gpu_buffer' not in (proxy + proxy_impl)
     native = (source / 'ep/src/uccl_ep.cc').read_text()
     assert 'cudaMalloc(&d_handles,' in native
     assert 'if (owns_comm_stream && comm_stream != nullptr)' in native
