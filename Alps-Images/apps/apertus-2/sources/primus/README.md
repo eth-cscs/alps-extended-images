@@ -22,14 +22,25 @@ The build rejects any change to the input or resulting `chunk_bwd.py` bytes.
 
 The image does not install Megatron or ship workload-specific GEMM tables or FLA overlays.
 The job supplies its own Megatron source and runtime settings.
-The image exports `AITER_JIT_DIR=/opt/aiter-jit`, where only `module_aiter_core` for `gfx942`/228 CUs is prebuilt.
-Use a writable private cache for additional JIT compilation:
+
+### AITER JIT cache
+
+The default `AITER_JIT_DIR=/opt/aiter-jit` points to a read-only seed containing only the prebuilt `module_aiter_core` for `gfx942`/228 CUs.
+Before importing AITER, set `AITER_JIT_DIR` to a private, writable directory on executable node-local job scratch rather than compiling into the container's temporary filesystem.
+To reuse compiled kernels across jobs, save the cache on persistent storage and restore a compatible cache into private scratch on the next run.
+Copy in any missing seed modules without overwriting restored files.
+The image does not restore or save caches automatically.
+
+For a fresh cache, set `TMPDIR` to writable, executable node-local job scratch and run the following in each rank's shell before starting Python:
 
 ```bash
-export AITER_JIT_DIR="${TMPDIR}/aiter-rank-${SLURM_PROCID:-0}"
-mkdir -p "$AITER_JIT_DIR"
-cp -r --no-preserve=mode /opt/aiter-jit/. "$AITER_JIT_DIR/"
+: "${TMPDIR:?Set TMPDIR to writable, executable node-local job scratch}"
+AITER_JIT_DIR="$(mktemp -d "${TMPDIR}/aiter-rank-${SLURM_PROCID:-0}.XXXXXXXX")" || exit 1
+export AITER_JIT_DIR
+cp --no-preserve=mode /opt/aiter-jit/*.so "$AITER_JIT_DIR/" || exit 1
 ```
+
+### Validation
 
 Build checks verify the installed packages, UCCL native linkage and applied patches, AITER seed metadata, and the base's vendor-compute fingerprints.
 Scheduled CI checks RCCL linkage, Newton–Schulz, and AITER attention on one GPU, and exact BF16 UCCL dispatch/combine and buffer lifetime on two nodes.

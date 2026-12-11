@@ -32,9 +32,10 @@ Previously published images remain unchanged and may be selected by digest.
 The new recipe does not establish numerical equivalence or checkpoint compatibility with the retired ROCm image.
 
 The app installs Emerging Optimizers and FLA 0.5.2 with the Chonk KDA backward tensor-release patch.
-The launcher supplies Megatron source, builds any source-local extensions, and selects tuning and any workload-specific overlays.
+Supply your own Megatron checkout, build any extensions it requires, and configure any workload-specific tuning or overlays in your job.
 Native UCCL EP and the AITER core seed are built without replacing vendor Torch, Transformer Engine, or AITER.
-Copy the read-only seed at `/opt/aiter-jit` into a writable private `AITER_JIT_DIR` before importing AITER; the seed does not include all attention kernels.
+The image's `AITER_JIT_DIR=/opt/aiter-jit` identifies a read-only seed, not a writable runtime cache.
+[Set up a private writable cache](sources/primus/README.md#aiter-jit-cache) in your job before importing AITER.
 See the [Primus provenance and validation guide](sources/primus/README.md) for installation contracts, kernel evidence, and acceptance gates.
 
 CI checks the stack on one GPU and exercises UCCL dispatch, combine, and buffer lifetime on two nodes.

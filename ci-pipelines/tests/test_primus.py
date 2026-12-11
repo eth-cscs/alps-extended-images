@@ -106,6 +106,21 @@ def test_primus_app_uses_canonical_base_and_self_contained_tests():
     assert lifetime['variables']['SLURM_GPU_BIND'] == 'none'
 
 
+def test_rocm_app_source_list_matches_containerfile_copies():
+    app = 'Alps-Images/apps/apertus-2'
+    recipe = (ROOT/app/'Containerfile.megatron.rocm').read_text()
+    copied_sources = [
+        fields[1].removeprefix(f'{app}/')
+        for line in recipe.splitlines()
+        if (fields := line.split()) and fields[0] == 'COPY' and fields[1].startswith(f'{app}/sources/')
+    ]
+    declared_sources = bash(
+        f'source ci-pipelines/helpers/meta.sh; profile_value {app}/profile.env MEGATRON_ROCM_SOURCE_FILES'
+    ).stdout.split()
+    assert copied_sources
+    assert sorted(declared_sources) == sorted(copied_sources)
+
+
 def test_rocm_image_and_tests_do_not_bundle_the_reference():
     app = ROOT/'Alps-Images/apps/apertus-2'
     for pattern in ('sources/primus/vendor/*', 'sources/primus/configs/**/*',
@@ -188,12 +203,14 @@ def test_primus_inputs_follow_existing_hash_scopes(tmp_path):
     # Base hashes deliberately cover the complete shared patch tree.
     # All registered bases, CUDA and ROCm, hash this tree.
     inputs += [(path, set(commands)) for path in (tmp_path/'Alps-Images/patches/openmpi').glob('*.patch')]
-    app_patches = tmp_path/'Alps-Images/apps/apertus-2/patches'
-    for path in (
-        'primus268/uccl/0001-alps-cxi-rocm-ep.patch',
-    ):
-        assert (app_patches/path).is_file()
-        inputs.append((app_patches/path, {rocm_app}))
+    app = tmp_path/'Alps-Images/apps/apertus-2'
+    inputs += [
+        (app/'patches/primus268/uccl/0001-alps-cxi-rocm-ep.patch', {rocm_app}),
+        (app/'sources/megatron/versions.env', {'app_refs apertus-2 megatron-cuda'}),
+        (app/'sources/requirements.txt', {'app_refs apertus-2 megatron-base-cuda'}),
+        (app/'sources/primus/README.md', set()),
+        (app/'README.md', set()),
+    ]
     for path, expected in inputs:
         original=path.read_text()
         try:
