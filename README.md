@@ -41,16 +41,20 @@ Each variant corresponds to an AMD ROCm container extended with the Alps HPC sta
 |-------|-----------|----------|
 | `pytorch-rocm:rocm10.0-ubuntu24.04-py3.12-torch2.13-alps7-dev` | `docker.io/rocm/pytorch:rocm10.0_ubuntu24.04_py3.12_pytorch_release_2.13.0` | ROCm PyTorch workloads on MI300-class systems |
 | `pytorch-rocm:rocm7.14-ubuntu24.04-py3.12-torch2.11-alps7-dev` | `docker.io/rocm/pytorch:rocm7.14_ubuntu24.04_py3.12_pytorch_release_2.11.0` | ROCm PyTorch workloads on MI300-class systems |
+| `primus-rocm:26.8-alps7-dev` | Digest-pinned `docker.io/rocm/primus` | Vendor ROCm 10.1 compute stack with shared Alps networking |
 
 ### Application Images
 
 Application images are built on top of accelerator-specific base images and include additional software for specific workloads.
 CUDA app variants are available for the listed workloads; ROCm app variants are added when the app explicitly opts in with its own Containerfile and tests.
+See the [application directories](Alps-Images/apps/) for app-specific variants, configuration, and validation.
 
 | Image | Base | Description |
 |-------|------|-------------|
 | `apertus-1p5-cuda:alps7-dev` | `pytorch-cuda:26.02-py3` | Megatron-LM distributed LLM pretraining |
-| `apertus-2-cuda:alps7-dev`   | `pytorch-cuda:26.02-py3` | Multi-model ML benchmark suite (pplx-garden, DeepEP, quack-kernels) |
+| `apertus-2-megatron-base-cuda:alps7-dev` | `pytorch-cuda:25.12-py3` | Minimal Chonk and Megachonk training stack |
+| `apertus-2-megatron-cuda:alps7-dev` | `pytorch-cuda:26.06-py3` | Full Megatron training, test, server, and inference stack |
+| `apertus-2-megatron-rocm:alps7-dev` | `primus-rocm:26.8` | [Native MI300 Megatron training stack](Alps-Images/apps/apertus-2/README.md#rocm-image-megatron-rocm) |
 | `sfttrainer-cuda:alps7-dev`  | `pytorch-cuda:26.02-py3` | Supervised fine-tuning trainer image |
 | `verl-cuda:alps7-dev`        | `pytorch-cuda:26.02-py3` | VeRL reinforcement learning workloads |
 | `vllm-cuda:alps7-dev`        | `pytorch-cuda:26.07-py3` | vLLM serving workloads built from source (v0.31.0, Torch 2.13 stable-libtorch APIs), with UCCL-EP and Mooncake CXI KV transfer over Slingshot CXI |
@@ -124,6 +128,7 @@ NGC images assemble `common/alps-runtime.common.env`, `common/alps-runtime.nccl-
 - **OpenMPI / PMIX**: security modules, byte transfer layer restricted to supported backends
 - **ROCm hwloc**: OpenGL display discovery disabled (`HWLOC_COMPONENTS=-gl`) to avoid blocking OFI initialization on headless compute nodes
 - **CUDA**: JIT cache disabled for shared-filesystem compatibility
+- **ROCm hwloc**: OpenGL display discovery disabled (`HWLOC_COMPONENTS=-gl`) to avoid blocking OFI initialization on headless compute nodes
 
 Both shipped ROCm profiles default `NCCL_P2P_DISABLE=1` in Podman and Sarus/Enroot; the earlier runtime-specific exception was removed because the Sarus results were inconclusive.
 Explicit user values, including an empty value, remain unchanged.
@@ -148,6 +153,11 @@ The generated child pipeline can contain these stages:
 5. **test-apps** — runs app workload tests and app `vetnode` coverage declared in app-local `ci.yaml` files
 6. **mark-app-tested** — creates tested-marker tags for app images that passed the current validation
 7. **publish** — promotes validated images to stable JFrog and GHCR refs while preserving stable-tag immutability rules
+
+ROCm bases declare separate `env`, `rccl`, and `mpi` validation jobs.
+Each benchmark runs in its own two-node, eight-rank job, with a separate MPI session directory.
+All three jobs must pass before the base tested marker is created; app builds and base publication depend on that marker.
+This uses one additional two-node allocation per ROCm base compared with running both benchmarks in one job.
 
 **Image tagging strategy:** canonical image tags include deterministic content hashes, allowing the pipeline to detect unchanged inputs and skip unnecessary rebuilds.
 App hashes include the accelerator variant, canonical base image ref, selected Containerfile and profile values, declared tests and patches, source files, and copied shared helpers.
