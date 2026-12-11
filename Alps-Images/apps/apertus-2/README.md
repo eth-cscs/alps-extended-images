@@ -97,7 +97,7 @@ It builds native extensions against that stack.
 | DeepEP wrapper | `0.1.0` | Built from the UCCL checkout |
 | DeepGEMM | `2.6.1` | Pinned source build |
 | nv_grouped_gemm | `1.1.4.post8` | SwissAI fork |
-| Emerging-Optimizers | `0.2.0` | Muon `moonlight` scaling |
+| Emerging-Optimizers | `0.4.0` | Upstream; batched Newton-Schulz |
 | flash-linear-attention | `0.5.2` | SwissAI per-channel KDA gates |
 | nvidia-resiliency-ext | `0.6.0` | Async checkpoint support |
 | Mamba | `2.3.1` | Mamba and Mamba2; forced source build |
@@ -106,16 +106,23 @@ It builds native extensions against that stack.
 | FlashAttention 3 | `3.0.0` | Pinned Hopper source build |
 | FlashInfer Python | `0.6.16.post3` | Matched to the JIT cache |
 | FlashInfer JIT cache | `0.6.16.post3` | Built for this CUDA stack |
+| NIXL | `1.3.2` | `nixl-cu13` with the UCCL plugin only |
 
 | Build group | Target | Default maximum jobs |
 | --- | --- | --- |
 | UCCL, TE and other native builds | Includes SM90 | `8` |
 | FA3 | SM90 | `8`, with two NVCC threads |
 | FlashInfer cache | SM90a | `16`, with one NVCC thread |
+| NIXL | SM90 | `16` |
 
 Mamba 2.3.1 avoids the TVM-FFI dependency conflict in 2.3.2.post1.
 Mamba3 is not included.
 Mamba uses its upstream CUDA architecture list.
+
+Emerging-Optimizers is upstream 0.4.0, not the `megatron-base` fork.
+Its `newton_schulz` accepts batched `(B, M, N)` input.
+It does not accept `scale_mode="moonlight"`; Megatron-LM-MoE does not use that mode.
+The default Newton-Schulz `eps` is `1e-15`; 0.2.0 used `1e-7`.
 
 See [`versions.env`](sources/megatron/versions.env) for source repositories, commit pins and versions.
 
@@ -211,14 +218,20 @@ Separate build steps allow layer reuse.
 The image stores inherited package constraints in `/opt/alps/megatron/base-pins.txt`.
 Native Git source pins are stored in `/opt/alps/megatron/source-pins.txt`.
 
-UCCL uses upstream commit `18b588a048a3a3fe3d4bd60aa5678c66e284df31`.
+UCCL uses upstream commit `fdfd78fc3fc94600e11f992a6e189fd589bc4849`, the `main` HEAD on 2026-11-30.
 This includes [PR #1085](https://github.com/uccl-project/uccl/pull/1085), which keeps the EP D2H handle table in device memory.
 This prevents `combine` faults caused by managed-memory eviction under GPU memory pressure.
+It also includes the EP CXI fixes that serialize CXI resource setup across proxy threads ([PR #1101](https://github.com/uccl-project/uccl/pull/1101), [PR #1109](https://github.com/uccl-project/uccl/pull/1109)) and retry CXI posts that return `FI_EAGAIN` ([PR #1115](https://github.com/uccl-project/uccl/pull/1115)).
+It also includes the EP CXI hybrid MR descriptors ([PR #1137](https://github.com/uccl-project/uccl/pull/1137)), proxy-thread pinning to the NIC's NUMA node ([PR #1139](https://github.com/uccl-project/uccl/pull/1139)), and the EP exit and RDMA scratch-buffer double-free fixes ([PR #1147](https://github.com/uccl-project/uccl/pull/1147), [PR #1168](https://github.com/uccl-project/uccl/pull/1168)).
 The build uses `BUILD_TYPE=all`.
 It also installs the public P2P library and headers, and builds the DeepEP wrapper.
 
 The runtime defaults are `UCCL_EP_TRANSPORT=cxi`, `UCCL_P2P_TRANSPORT=cxi` and `UCCL_CXI_THREADING=safe`.
 Runtime settings can override these values.
+
+NIXL uses upstream commit `de8115ca97d3f8fb63a4988e9b4d4a038b2e0f72`, the same pin as the NeMo-RL image.
+It builds only the UCCL plugin against the UCCL P2P library above.
+`NIXL_PLUGIN_DIR` points to `/usr/local/lib/aarch64-linux-gnu/plugins`, which contains `libplugin_UCCL.so`.
 
 The image preloads the CUDA 13 TorchMemorySaver library.
 The preload is enabled only after the final build-time `RUN`, because GPU-free builders do not provide its `libcuda.so.1` driver dependency.
@@ -355,7 +368,7 @@ The two CUDA targets declare separate CI tests and validation markers:
 - UCCL dispatch/combine on two GH200 nodes with eight tasks.
 
 Both CUDA images check TE, Muon scaling and per-channel KDA gate gradients.
-The full image adds Hadamard, FA3, FlashInfer, Mamba, CuPy and TorchMemorySaver GPU checks.
+The full image adds Hadamard, FA3, FlashInfer, Mamba, CuPy, TorchMemorySaver and NIXL UCCL plugin checks.
 Its FlashInfer check requires the packaged cache module to be loaded, not a JIT fallback.
 
 Tests are grouped under `tests/megatron-base/` and `tests/megatron/`.

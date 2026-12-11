@@ -192,7 +192,6 @@ RUN set -eux; \
 # Mooncake transfer engine (CXI)
 COPY Alps-Images/apps/vllm/sources/install-mooncake.sh /opt/alps/install-mooncake.sh
 COPY Alps-Images/apps/vllm/patches/common/mooncake /opt/alps/mooncake-patches
-# Match vLLM's distribution name so pip removes the upstream wheel's stale files.
 COPY Alps-Images/apps/vllm/patches/rocm/mooncake /opt/alps/mooncake-patches
 
 RUN set -eux; \
@@ -222,4 +221,3 @@ LABEL org.opencontainers.image.source="${OCI_SOURCE}" \
       com.cscs.alps.git.commit_short="${CSCS_ALPS_GIT_COMMIT_SHORT}"
 LABEL org.opencontainers.image.uccl.revision="${UCCL_COMMIT}" \
       org.opencontainers.image.aiter.revision="${AITER_COMMIT}"
-

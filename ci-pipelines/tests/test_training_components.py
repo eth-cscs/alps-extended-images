@@ -176,6 +176,14 @@ def test_primus268_uses_minimal_patch_without_changing_legacy_compiler_support()
     assert 'diff --git a/ep/include/ep_configs.cuh' in legacy
 
 
+def test_primus268_installs_ownership_patch_before_build_and_checks_the_result():
+    recipe = (APP / 'Containerfile.megatron.primus268').read_text()
+    patch = ('COPY Alps-Images/apps/apertus-2/patches/rocm/uccl/'
+             '0002-preserve-torch-resource-ownership.patch /opt/alps/apertus2-rocm/patches/uccl/')
+    assert recipe.index(patch) < recipe.index('RUN bash /opt/alps/apertus2-primus/install-components.sh uccl')
+    assert 'python3 /opt/tests/apertus-2/primus/check-components.py' in recipe
+
+
 def component_module():
     """Load the CPU-side linkage gate without importing Torch or native GPU modules."""
     spec = importlib.util.spec_from_file_location('check_components', APP / 'tests/primus/check-components.py')

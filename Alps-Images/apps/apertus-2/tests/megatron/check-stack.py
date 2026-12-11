@@ -16,7 +16,7 @@ NATIVE_VERSIONS = {
     "transformer-engine": "2.17.0",
     "deep-gemm": "2.6.1",
     "nv-grouped-gemm": "1.1.4.post8",
-    "emerging-optimizers": "0.2.0",
+    "emerging-optimizers": "0.4.0",
     "flash-linear-attention": "0.5.2",
     "causal-conv1d": "1.7.0",
     "fast-hadamard-transform": "1.1.0",
@@ -26,6 +26,8 @@ NATIVE_VERSIONS = {
     "uccl": "0.1.1",
     "flashinfer-python": "0.6.16.post3",
     "flashinfer-jit-cache": "0.6.16.post3",
+    "nixl": "1.3.2",
+    "nixl-cu13": "1.3.2",
 }
 
 MODULES = (
@@ -55,6 +57,7 @@ MODULES = (
     "uccl.ep",
     "uccl.p2p",
     "deep_ep",
+    "nixl",
     "deep_gemm",
     "grouped_gemm",
     "grouped_gemm_backend",
@@ -118,6 +121,11 @@ def check_metadata():
     assert Path("/usr/local/lib/libuccl_p2p.so").is_file()
     assert Path("/usr/local/include/uccl_engine.h").is_file()
     metadata.distribution("deep-ep")
+    assert Path(os.environ["NIXL_PLUGIN_DIR"], "libplugin_UCCL.so").is_file()
+    assert not any(
+        d.metadata["Name"].lower().replace("_", "-") == "nixl-cu12"
+        for d in metadata.distributions()
+    )
     assert metadata.version("pytest") == "8.3.5"
     assert metadata.version("opentelemetry-api") == "1.43.0"
     assert metadata.version("opentelemetry-sdk") == "1.43.0"
@@ -183,9 +191,11 @@ def check_gpu():
     set_test_caches()
 
     import cupy
+    import nixl
     import torch
     import transformer_engine.pytorch as te
     from emerging_optimizers.orthogonalized_optimizers.muon import get_muon_scale_factor
+    from emerging_optimizers.orthogonalized_optimizers.muon_utils import newton_schulz
     from fast_hadamard_transform import hadamard_transform
     from fla.ops.kda.gate import fused_kda_gate
     from flash_attn_3.flash_attn_interface import flash_attn_func
@@ -207,7 +217,21 @@ def check_gpu():
     x = torch.randn(8, 64, device="cuda", dtype=torch.bfloat16, requires_grad=True)
     layer(x).float().sum().backward()
     assert x.grad is not None and torch.isfinite(x.grad).all()
-    assert get_muon_scale_factor(64, 64, mode="moonlight") == 1.6
+    assert get_muon_scale_factor(64, 64, mode="spectral") == 8.0
+
+    # Batched Newton-Schulz must match the per-matrix result. TF32 kernels differ
+    # between the batched and 2D paths, so compare at full fp32 precision.
+    precision = torch.get_float32_matmul_precision()
+    torch.set_float32_matmul_precision("highest")
+    grads = torch.randn(3, 64, 96, device="cuda")
+    batched = newton_schulz(grads, steps=5, coefficient_type="quintic")
+    single = torch.stack([newton_schulz(g, steps=5, coefficient_type="quintic") for g in grads])
+    torch.testing.assert_close(batched, single, rtol=1e-4, atol=1e-4)
+    torch.set_float32_matmul_precision(precision)
+
+    assert nixl._bindings.__name__ == "nixl_cu13._bindings", nixl._bindings.__name__
+    agent = nixl.nixl_agent("megatron-smoke", nixl.nixl_agent_config(backends=[]))
+    assert "UCCL" in agent.get_plugin_list(), agent.get_plugin_list()
 
     g = torch.randn(1, 8, 2, 64, device="cuda", requires_grad=True)
     a_log = torch.randn(2, 64, device="cuda", requires_grad=True)
