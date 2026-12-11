@@ -1,5 +1,6 @@
 """CPU contracts for the combined Primus26.8 UCCL/AITER candidate; not GPU correctness."""
 
+import ast
 import importlib.util
 import json
 from pathlib import Path
@@ -86,7 +87,7 @@ def test_aiter_seed_preserves_vendor_sources_and_fails_closed(tmp_path, monkeypa
 
 
 def test_combined_candidate_does_not_replace_vendor_packages_or_network_policy():
-    recipe = (APP / 'Containerfile.megatron.primus268').read_text()
+    recipe = (APP / 'Containerfile.megatron.rocm').read_text()
     assert recipe.index('install-components.sh uccl') < recipe.index('install-components.sh aiter')
     assert 'seed-aiter.py' in recipe and 'check-primus-compute.py --compare' in recipe
     assert 'NCCL_P2P_DISABLE' not in recipe and 'UCCL_EP_TRANSPORT=' not in recipe
@@ -95,7 +96,7 @@ def test_combined_candidate_does_not_replace_vendor_packages_or_network_policy()
     assert '--no-deps' in installer and 'PIP_CONSTRAINT=' in installer
     seed = (APP / 'sources/primus/seed-aiter.py').read_text()
     assert 'pip_install' not in seed and 'exist_ok=False' in seed
-    patch = (APP / 'patches/rocm/uccl/0001-alps-cxi-rocm-ep.patch').read_text()
+    patch = (APP / 'patches/primus268/uccl/0001-alps-cxi-rocm-ep.patch').read_text()
     assert '+  static std::mutex cxi_init_mutex;' not in patch
     assert patch.count('+    fi_info* selected = select_cxi_info(info, cxi_local_rank);') == 1
     assert '+      selected = select_cxi_info(info, cxi_local_rank);' in patch
@@ -144,9 +145,9 @@ purge_apt_build_deps_exact() {{ printf '%s\\n' "$@" > "{purged}"; }}
 
 def test_history_corrections_preserve_cleanup_order_and_native_positional_api():
     """Reject the disproven extra barrier, split NIC affinity and shifted byte counts."""
-    patches = APP / 'patches/rocm/uccl'
+    patches = APP / 'patches/primus268/uccl'
     cxi = (patches / '0001-alps-cxi-rocm-ep.patch').read_text()
-    ownership = (patches / '0002-preserve-torch-resource-ownership.patch').read_text()
+    ownership = (patches / '0002-preserve-torch-stream-ownership.patch').read_text()
     assert 'diff --git a/ep/bench/utils.py' not in cxi
     assert '+    dist.barrier(group)' not in cxi
     assert '+    ctx_.numa_node = cxi_nic_numa_node(cfg_.nic_local_rank);' in cxi
@@ -157,27 +158,24 @@ def test_history_corrections_preserve_cleanup_order_and_native_positional_api():
     assert '+           nb::arg("num_local_ranks") = -1, nb::arg("comm_stream_ptr") = 0)' in ownership
     assert '+    if (owns_comm_stream && comm_stream != nullptr)' in ownership
     assert '+  bool owns_comm_stream{false};' in ownership
-    assert '+  proxy_->destroy(false);' in ownership
+    assert 'diff --git a/ep/src/uccl_proxy.cpp' not in ownership
 
 
-def test_primus268_uses_minimal_patch_without_changing_legacy_compiler_support():
-    """The exact10.1 codegen ablation justifies removal only from this selected target."""
-    recipe = (APP / 'Containerfile.megatron.primus268').read_text()
+def test_primus268_uses_minimal_hip_cxi_patch():
+    recipe = (APP / 'Containerfile.megatron.rocm').read_text()
     assert 'COPY Alps-Images/apps/apertus-2/patches/primus268/uccl/' in recipe
     assert 'COPY Alps-Images/apps/apertus-2/patches/rocm/uccl/ /' not in recipe
     selected = (APP / 'patches/primus268/uccl/0001-alps-cxi-rocm-ep.patch').read_text()
-    legacy = (APP / 'patches/rocm/uccl/0001-alps-cxi-rocm-ep.patch').read_text()
     for name in ('ep/bench/utils.py', 'ep/include/ep_configs.cuh',
                  'ep/src/internode.cu', 'ep/src/internode_ll.cu'):
         assert f'diff --git a/{name}' not in selected
     assert '+  attr.iface = FI_HMEM_ROCR;' in selected
     assert '+  CUDA_CHECK(hipLaunchKernelEx' in selected
     assert '+    ctx_.numa_node = cxi_nic_numa_node(cfg_.nic_local_rank);' in selected
-    assert 'diff --git a/ep/include/ep_configs.cuh' in legacy
 
 
 def test_primus268_installs_ownership_patch_before_build_and_checks_the_result():
-    recipe = (APP / 'Containerfile.megatron.primus268').read_text()
+    recipe = (APP / 'Containerfile.megatron.rocm').read_text()
     build = recipe.index('RUN bash /opt/alps/apertus2-primus/install-components.sh uccl')
     assert recipe.index('patches/primus268/uccl/ /opt/alps/apertus2-rocm/patches/uccl/') < build
     assert recipe.index('sources/primus/uccl-268-pins.sh /opt/alps/apertus2-rocm/versions.env') < build
@@ -190,22 +188,18 @@ def test_primus268_installs_ownership_patch_before_build_and_checks_the_result()
     assert 'python3 /opt/tests/apertus-2/primus/check-components.py' in recipe
 
 
-def test_primus268_pins_match_full_cuda_without_upgrading_legacy_recipes():
+def test_rocm_pins_match_full_cuda():
     pins = APP.relative_to(ROOT) / 'sources'
     bash(
         f'set -euo pipefail; source "{pins}/megatron/versions.env"; '
         'cuda_uccl="$UCCL_REPO $UCCL_REF"; cuda_optimizer="$EMERGING_OPTIMIZERS_REPO $EMERGING_OPTIMIZERS_REF"; '
-        f'source "{pins}/rocm/versions.env"; [[ "$UCCL_REF" == 52d4184* ]]; '
         f'source "{pins}/primus/uccl-268-pins.sh"; [[ "$UCCL_REPO $UCCL_REF" == "$cuda_uccl" ]]; '
-        f'source "{pins}/primus/versions.env"; [[ "$EMERGING_OPTIMIZERS_REF" == 1f29ffd2* ]]; '
+        f'source "{pins}/primus/versions.env"; '
         f'source "{pins}/primus/optimizer-268-pins.sh"; '
         '[[ "$EMERGING_OPTIMIZERS_REPO $EMERGING_OPTIMIZERS_REF" == "$cuda_optimizer" ]]'
     )
-    recipe = (APP / 'Containerfile.megatron.primus268').read_text()
+    recipe = (APP / 'Containerfile.megatron.rocm').read_text()
     assert recipe.index('sources/primus/optimizer-268-pins.sh') < recipe.index('install.sh dependencies-268')
-    legacy = (APP / 'Containerfile.megatron.primus').read_text()
-    assert 'install.sh dependencies\n' in legacy
-    assert 'optimizer-268-pins.sh' not in legacy and 'uccl-268-pins.sh' not in legacy
 
 
 @pytest.mark.parametrize(('torch_version', 'optimizer_version', 'revision'), [
@@ -226,6 +220,16 @@ def test_primus_optimizer_gate_requires_expected_version_and_receipt(tmp_path, t
     receipt.write_text(f'{repo} {"0" * 40}\n')
     with pytest.raises(AssertionError):
         module.check_optimizer_source(tmp_path, versions)
+
+
+def test_unsharded_optimizer_smoke_explicitly_supplies_required_tp_group():
+    script = APP / 'tests/primus/check-stack.py'
+    calls = [node for node in ast.walk(ast.parse(script.read_text()))
+             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+             and node.func.id == 'newton_schulz_tp']
+    assert len(calls) == 1
+    group = next(keyword.value for keyword in calls[0].keywords if keyword.arg == 'tp_group')
+    assert isinstance(group, ast.Constant) and group.value is None
 
 
 def component_module():
@@ -305,12 +309,13 @@ def test_preloaded_library_import_and_fresh_ldd_have_distinct_search_scopes(tmp_
                                       'sources/primus/optimizer-268-pins.sh',
                                       'sources/primus/seed-aiter.py',
                                       'sources/primus/install-components.sh',
+                                      'sources/rocm/install-uccl.sh',
                                       'tests/primus/check-components.py'])
 def test_combined_component_inputs_invalidate_app_not_base(tmp_path, relative):
     for name in ('Alps-Images', 'ci-pipelines'):
         shutil.copytree(ROOT / name, tmp_path / name, ignore=shutil.ignore_patterns('__pycache__'))
     shutil.copyfile(ROOT / '.dockerignore', tmp_path / '.dockerignore')
-    command = 'source ci-pipelines/helpers/meta.sh; app_refs apertus-2 megatron-primus268-rocm'
+    command = 'source ci-pipelines/helpers/meta.sh; app_refs apertus-2 megatron-rocm'
     before = bash(command, cwd=tmp_path).stdout.split()
     path = tmp_path / 'Alps-Images/apps/apertus-2' / relative
     path.write_text(path.read_text() + '\n# component hash probe\n')

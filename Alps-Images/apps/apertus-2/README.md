@@ -1,24 +1,47 @@
 # Apertus2 Megatron-LM
 
 Three independent targets provide Apertus2 Megatron software for Alps.
-The CUDA targets expect an external Megatron-LM checkout; the native ROCm target includes a pinned Swiss AI checkout.
+The CUDA targets expect an external Megatron-LM checkout; the ROCm target includes a pinned reference checkout.
 Data and checkpoints remain external.
 
 | Target | Containerfile | Base | Purpose |
 | --- | --- | --- | --- |
 | `megatron-base-cuda` | `Containerfile.megatron-base` | `pytorch-cuda:25.12-py3` | Minimal Chonk and Megachonk training stack |
 | `megatron-cuda` | `Containerfile.megatron` | `pytorch-cuda:26.06-py3` | Full training, test, server and inference stack |
-| `megatron-rocm` | `Containerfile.megatron.rocm` | `pytorch-rocm:rocm10.0-ubuntu24.04-py3.12-torch2.13` | Native MI300 training with ROCm TE, UCCL EP, KDA and Muon |
+| `megatron-rocm` | `Containerfile.megatron.rocm` | `primus-rocm:26.8` | Native MI300 training with vendor compute, UCCL EP and an AITER core JIT seed |
 
 Target names select separate images, not image inheritance.
-The selected base determines the accelerator family and build/test runner; the two CUDA targets use GH200, while `megatron-rocm` uses Beverin MI300.
+The selected base determines the accelerator family and build/test runner; the CUDA targets use GH200, while the ROCm target uses Beverin MI300.
 Each target must end in its base-derived family; a mismatch is rejected.
 `APP_VARIANTS` lists these flat targets, with no separate logical-variant property.
 Profile keys uppercase target names and replace hyphens with underscores; colliding normalized names are rejected.
 
-Image names are `apertus-2-megatron-base-cuda`, `apertus-2-megatron-cuda`, and `apertus-2-megatron-rocm`.
+Image names prefix each target with `apertus-2-`.
 CI uses content-addressed tags.
 Stable dev tags use `alps7-dev`.
+
+## ROCm image: megatron-rocm
+
+The digest-pinned `primus-rocm:26.8` base retains vendor ROCm 10.1 wheels, Torch 2.14, Triton 3.8, Transformer Engine 2.17.1, AITER 0.1.22.post1, and Turbo 0.5.1.dev7.
+It rebuilds RCCL for `gfx942` and uses the shared Alps libfabric/CXI, UCX, UCC, Open MPI 5, and aws-ofi-rccl builders.
+Before/after fingerprints verify preserved compute packages and selected binaries, excluding the deliberately replaced RCCL.
+The base defaults to system-memory AQL rings (`DEBUG_CLR_AQL_DEV_QUEUE=0`) to avoid a vendor launch crash on Beverin MI300A.
+The network defaults, including `NCCL_P2P_DISABLE=1`, still allow explicit workload overrides.
+The previous ROCm 10.0 recipe, the versioned `megatron-primus268-rocm` app selector, and Primus 26.3 are retired.
+Previously published images remain unchanged and may be selected by digest.
+The new recipe does not establish numerical equivalence or checkpoint compatibility with the retired ROCm image.
+
+The app installs a [checksum-verified Megatron reference snapshot](sources/primus/vendor/manifest.json), its version-gated Turbo API adapter, a pinned optimizer, and FLA 0.5.2 with the reference KDA gate.
+Reference compute settings are opt-in through `/opt/alps/apertus2-primus/reference.env`; external Megatron runs keep their own workload settings.
+Native UCCL EP and the AITER core seed are built without replacing vendor Torch, Transformer Engine, or AITER.
+Copy the read-only seed at `/opt/aiter-jit` into a writable private `AITER_JIT_DIR` before importing AITER; the seed does not include all attention kernels.
+See the [Primus provenance and validation guide](sources/primus/README.md) for installation contracts, kernel evidence, and acceptance gates.
+
+CI checks the stack on one GPU, exercises UCCL dispatch, combine, and buffer lifetime on two nodes, and runs save/resume on two nodes (EP8/PP1) and four nodes (EP4/PP2).
+Build validation also checks the native UCCL linkage, AITER seed metadata, and vendor compute fingerprints.
+Use the image by digest or a shared SquashFS in CSCS EDF launches, with `entrypoint = true`, `PMIX_MCA_psec = "native"`, and both host CXI and AWS OFI injection disabled.
+For Python-direct EDF commands, source `/opt/alps/env/source-alps-env.sh` in a Bash bootstrap before executing Python.
+Keep JIT caches and compiler scratch on verified writable, executable node-local storage.
 
 ## Build caching
 
@@ -237,105 +260,6 @@ The image preloads the CUDA 13 TorchMemorySaver library.
 The preload is enabled only after the final build-time `RUN`, because GPU-free builders do not provide its `libcuda.so.1` driver dependency.
 Set `LD_PRELOAD=` to disable this hook when it is not needed.
 The TorchMemorySaver smoke test requires the default preload.
-
-## Native ROCm image: megatron-rocm
-
-This target is native ROCm training, **not feature parity with the CUDA Chonk production configuration**.
-It builds against the canonical Alps ROCm 10.0 / Torch 2.13 base on x86_64 and targets MI300 `gfx942`.
-Inherited Torch, TorchVision, TorchAudio, Triton and NumPy distributions are constrained during installation.
-Portable Python additions are resolved in `sources/rocm/requirements.lock` and installed without dependency resolution.
-`requirements.in` lists direct inputs; `requirements.overrides` excludes PyPI Torch/Triton and matches the inherited NumPy ABI during lock generation.
-Regenerate from the repository root with:
-
-```bash
-APP=Alps-Images/apps/apertus-2/sources/rocm
-uv pip compile "$APP/requirements.in" --overrides "$APP/requirements.overrides" \
-    --python-version 3.12 --python-platform x86_64-unknown-linux-gnu \
-    --no-emit-package torch --no-emit-package triton --no-emit-package numpy \
-    --no-annotate --no-header --output-file "$APP/requirements.lock"
-```
-
-
-Source pins live in [`sources/rocm/versions.env`](sources/rocm/versions.env).
-The stack includes:
-
-- ROCm Transformer Engine at `b56021a0e4a2e4a7822482ffdf5353368a777e0e`, with CK fused attention and runtime CK JIT; AOTriton is not compiled.
-  Hipified GPU `.cpp` and CK attention translation units are explicitly declared HIP; ordinary host-only C++ sources retain their language.
-  The build uses the base's canonical RCCL headers and resolves the packaged ROCTX ABI-4 runtime even when its unversioned development link is absent.
-  The app-local CK-JIT patch keeps AITER's interceptor discovery environment, but removes `ROCM_PATH`/`HIP_PATH` from real compiler/linker subprocesses at build time and during runtime CK JIT: those overrides break clang 23 device-math discovery with the wheel SDK.
-  The base SDK compatibility layout provides development links in the physical wheel library directories as well as `/opt/rocm`, so HIP compiler detection and shared-library linking work without overriding the compiler's SDK root.
-  MIOpen's public development headers come from the base, matching its bundled runtime; hipified ATen MIOpen includes need no app-local workaround.
-- UCCL EP and its real DeepEP wrapper at `52d4184c89deb5631be6dac6a9b1c40896c9e26e`.
-  This retains the D2H handle-table memory-pressure fix used by the full CUDA target.
-  App-local patches retain consistent physical-GPU CXI/NUMA selection, ROCR GPU-memory registration, HIP launch and audited compiler compatibility.
-  The original mode-filtered barrier cleanup is already ordered by topology all-gather; no redundant extra group barrier is added.
-  Upstream now owns CXI provider-setup serialization and bounded fresh-info retries; the superseded local mutex is removed.
-  Proxies borrow the wrapper's RDMA allocation; its DLPack/Torch owner frees it.
-  Communication uses a PyTorch pool stream so recorded tensors remain safe to release after EP buffer destruction.
-  The stream is passed by an optional trailing keyword, preserving the native positional argument order and its legacy native-owned-stream behavior.
-  The older runtime-top-k patch is already upstream and is not applied twice.
-  See the [patch disposition](patches/rocm/uccl/README.md).
-- The same Swiss AI FLA per-channel KDA gates and Emerging-Optimizers Muon `moonlight` scaling as the CUDA targets, plus a native causal-conv1d build.
-- Swiss AI Megatron-LM-MoE at `0789b8e429553c2f17c350afa8619c69d01bec25`, installed from `/opt/megatron-lm`, with its CPU dataset helpers (including BFD packing) prebuilt.
-
-The ROCm-only Megatron patch set is applied after the pinned editable checkout is installed.
-Patch checksums are retained in `/opt/alps/apertus2-rocm/megatron-patches.sha256` and verified by the metadata check.
-The patches are compatibility/hardening changes motivated by native-image tests, not missing code copied from Imanol’s reference: the corresponding upstream functions are identical in the two audited checkouts.
-
-- ROCm routers default to their existing ATen implementation; other TE operations and Torch’s global BLAS preference are unchanged.
-  `APERTUS_ROCM_ROUTER_GEMM_BACKEND=te` explicitly selects the original TE router for diagnostics; `aten` selects the fallback.
-  An unset variable uses `aten` on HIP and `te` otherwise; invalid values, including an explicitly empty value, are rejected rather than silently replaced.
-  The backend selected during forward is retained for backward.
-  Reduced-depth real-shape two-node training/checkpoint/fresh-process resume passed with this router-only fallback in job `716336`; this does not establish full mid-4b capacity, throughput or convergence.
-- Fused-dispatch backward materializes token/probability gradients before recording its event dependency, preventing a zero-stride expanded gradient from being passed as a dense raw pointer.
-  This fixes the confirmed gradient-layout edge case; it is not a claimed fix for the separate UCCL first-forward-combine HIP launch crash.
-- BFD’s CPU `libbfd_pack.so` is explicitly compiled during the image build, avoiding concurrent import-time compiler/linker activity at rank startup.
-
-The finalizer and Megatron patches are copied immediately before the Megatron installation step, preserving earlier UCCL/TE/training-component cache boundaries.
-These candidate changes require validation in the newly built image; earlier run-local controls are evidence for the design, not acceptance of an unbuilt image.
-
-`/opt/alps/apertus2-rocm/` records base constraints, native source revisions and the installed package inventory.
-Compiler tools and headers remain installed for runtime JIT.
-UCCL handles expert communication; ordinary collectives retain the base image's Alps aws-ofi-rccl transport.
-No UCCL collective plugin is selected.
-
-**Excluded:** Swiss AI's CUDA/CUTLASS `nv_grouped_gemm` expert-offloading APIs, DeepGEMM FP8 expert offloading, Hopper FA3, FlashInfer, CuPy CUDA wheels, TorchMemorySaver's CUDA preload, and NVIDIA resiliency extensions.
-Native training should use TE experts rather than the custom offloading experts.
-Do not use CUDA expert-offloading configurations with this image; those paths are not supported.
-
-The ROCm target declares three image-local CI checks:
-
-1. `check-stack.py`: GPU-free metadata/ELF, patch-contract and CPU BFD checks during build; on GPU, numerical TE Linear/GroupedLinear, smoke/real-shape router forward/backward, KDA gate and recurrent-kernel gradients, causal convolution, and stateful Muon updates.
-2. `train-smoke.sh`: single-GPU TE/CK BF16 GPT training with synthetic data, checkpoint at iteration 2, then a fresh process resuming through iteration 4.
-   It checks finite loss and optimizer/scheduler/RNG checkpoint state.
-3. `uccl-smoke.py`: two-node/eight-rank RCCL all-reduce and BF16 **high-throughput** UCCL dispatch/combine with numerical reference values.
-   It also checks native fused-autograd expanded-zero and masked-unit probability gradients without a repairing hook, then destroys the EP buffer, releases recorded tensor storage, runs fresh GPU/RCCL work, and requires clean process exit.
-   It needs exclusive nodes, block rank order, and all four GPUs visible to each rank (`--gpu-bind=none`).
-   Same-user concurrent UCCL jobs cannot share nodes because the upstream POSIX-shm barriers are UID-scoped.
-
-Run inside the native image:
-
-```bash
-python3 /opt/tests/apertus-2/rocm/check-stack.py
-bash /opt/tests/apertus-2/rocm/train-smoke.sh
-```
-
-The distributed check runs directly under Slurm, not via Ray or torchrun.
-Its rendezvous address and port are derived from the Slurm allocation.
-CSCS EDF launches use `srun --environment` with a registry image reference (preferably pinned by digest) or a shared SquashFS path as `image`, the required shared paths mounted, `writable = true`, `entrypoint = true`, and `PMIX_MCA_psec = "native"`.
-JFrog images can be referenced directly; only local Podman images need exporting with `enroot import -x mount -o image.sqsh podman://image:tag`.
-Set `com.hooks.cxi.enabled = "false"` under `[annotations]` to retain the image's own CXI stack.
-For Python-direct EDF commands, explicitly source `/opt/alps/env/source-alps-env.sh` in a Bash bootstrap before executing Python; `entrypoint = true` alone does not initialize these ROCm networking defaults.
-Keep JIT caches and compiler scratch on verified writable, executable tmpfs; `/dev/shm` can be mounted noexec, and node-shared `/tmp` still needs deliberate job/rank directory naming.
-
-Manual container launches must expose `/dev/kfd`, `/dev/dri` and the allocated `/dev/cxi*` devices, and forward the allocation's `SLINGSHOT_*`/`FI_CXI_*` environment.
-The base's RCCL transport requires CXI initialization even for the single-rank training smoke.
-
-The UCCL numerical/API checks are not full-model training acceptance.
-The current full hybrid UCCL integration still faults in its first forward combine, including with synchronous execution; ordinary all-to-all remains the established training path.
-These checks do not establish full-size hybrid-model convergence or scaling.
-A separate four-rank synthetic KDA/global-attention + MoE + MuonMD workload passed checkpoint/fresh-process resume on the current-branch JFrog image in job `716187`.
-This external workload is not an additional image-local CI check.
 
 ## Build
 

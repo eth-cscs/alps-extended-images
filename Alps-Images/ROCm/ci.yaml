@@ -5,8 +5,6 @@ variants:
   - name: pytorch
     variant: rocm7.14-ubuntu24.04-py3.12-torch2.11
   - name: primus
-    variant: "26.3"
-  - name: primus
     variant: "26.8"
 tests:
   - name: env

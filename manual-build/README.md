@@ -108,15 +108,14 @@ For NGC base images, the important build arguments are `BASE_IMAGE`, `NGC_VARIAN
 For ROCm base images, the important build arguments are `BASE_IMAGE`, `ROCM_VARIANT_DIR`, derived `ROCM_VERSION`, profile-provided `ROCM_PYPI_INDEX_URL`, and optional `ROCM_REBUILD_RCCL`.
 For app images, the important build argument is `BASE_IMAGE`, which should be the canonical base image reference from `ci-pipelines/helpers/meta.sh` rather than a stable tag.
 
-## Primus reference-derived candidates
+## Primus 26.8
 
-Generate each independent base and its matching app with the same `IMAGE_PREFIX`:
+Generate the Primus base and its matching app with the same `IMAGE_PREFIX`:
 
 ```bash
-manual-build/manual-build.sh base rocm primus 26.3 /tmp/build-primus263-base.sh
-manual-build/manual-build.sh app apertus-2 megatron-primus263-rocm /tmp/build-primus263-app.sh
 manual-build/manual-build.sh base rocm primus 26.8 /tmp/build-primus268-base.sh
-manual-build/manual-build.sh app apertus-2 megatron-primus268-rocm /tmp/build-primus268-app.sh
+manual-build/manual-build.sh app apertus-2 megatron-rocm /tmp/build-apertus2-rocm-app.sh
 ```
 
-The Primus profiles pin the upstream digest and SDK version/layout, preserve vendor compute packages, and explicitly rebuild our RCCL and Alps communication stack.
+The Primus profile pins the upstream digest and SDK version, preserves vendor compute packages, and explicitly rebuilds RCCL and the Alps communication stack.
+See the [Apertus2 app guide](../Alps-Images/apps/apertus-2/README.md#rocm-image-megatron-rocm) for app details.

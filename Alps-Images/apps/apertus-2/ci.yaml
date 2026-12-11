@@ -54,17 +54,7 @@ tests:
       runner: rocm
       timeout: 45m
       script:
-        - python3 /opt/tests/apertus-2/rocm/check-stack.py
-      variables:
-        SLURM_JOB_NUM_NODES: "1"
-        SLURM_NTASKS: "1"
-        SLURM_TIMELIMIT: "00:45:00"
-
-    - name: train-resume
-      runner: rocm
-      timeout: 45m
-      script:
-        - bash /opt/tests/apertus-2/rocm/train-smoke.sh
+        - bash /opt/tests/apertus-2/primus/with-reference-env.sh python3 /opt/tests/apertus-2/primus/check-stack.py
       variables:
         SLURM_JOB_NUM_NODES: "1"
         SLURM_NTASKS: "1"
@@ -72,33 +62,21 @@ tests:
 
     - name: uccl-internode
       runner: rocm
-      timeout: 45m
+      timeout: 15m
       script:
-        - python3 /opt/tests/apertus-2/rocm/uccl-smoke.py
+        - python3 /opt/tests/apertus-2/primus/uccl-lifetime-smoke.py
       variables:
         SLURM_JOB_NUM_NODES: "2"
         SLURM_NTASKS: "8"
         SLURM_NTASKS_PER_NODE: "4"
         SLURM_CPUS_PER_TASK: "8"
         SLURM_CPU_BIND: "none"
-        SLURM_TIMELIMIT: "00:45:00"
         SLURM_GPU_BIND: "none"
+        SLURM_DISTRIBUTION: "block:block"
         SLURM_EXCLUSIVE: "exclusive"
-        SLURM_DISTRIBUTION: "block"
         SLURM_KILL_BAD_EXIT: "1"
+        SLURM_TIMELIMIT: "00:15:00"
         UCCL_EP_TRANSPORT: "cxi"
-        FI_CXI_ENABLE_WRITEDATA: "1"
-
-  megatron-primus263-rocm: &primus-tests
-    - name: stack-smoke
-      runner: rocm
-      timeout: 45m
-      script:
-        - bash /opt/tests/apertus-2/primus/with-reference-env.sh python3 /opt/tests/apertus-2/primus/check-stack.py
-      variables:
-        SLURM_JOB_NUM_NODES: "1"
-        SLURM_NTASKS: "1"
-        SLURM_TIMELIMIT: "00:45:00"
 
     - name: train-resume
       runner: rocm
@@ -139,5 +117,3 @@ tests:
         GIT_STRATEGY: fetch
         APERTUS_TEST_PP: "2"
         APERTUS_TEST_EP: "4"
-
-  megatron-primus268-rocm: *primus-tests

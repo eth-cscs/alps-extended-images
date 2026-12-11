@@ -20,8 +20,8 @@ def bash(command, cwd=ROOT, check=True):
     return value
 
 
-@pytest.mark.parametrize('version,rocm,layout', [('26.3','7.2.1','system'),('26.8','10.1.0','wheel')])
-def test_primus_base_refs_manual_and_ci_args_agree(tmp_path, version, rocm, layout):
+def test_primus_base_refs_manual_and_ci_args_agree(tmp_path):
+    version, rocm, layout = '26.8', '10.1.0', 'wheel'
     value = bash(f'source ci-pipelines/helpers/meta.sh; rocm_base_refs primus {version}').stdout.split()
     assert value[0].startswith('docker.io/rocm/primus@sha256:')
     assert value[1] == 'Alps-Images/ROCm/Containerfile.primus-alps'
@@ -75,9 +75,9 @@ def test_primus_profile_changes_invalidate_the_selected_base(tmp_path):
     for name in ('Alps-Images','ci-pipelines'):
         shutil.copytree(ROOT/name,tmp_path/name,ignore=shutil.ignore_patterns('__pycache__'))
     shutil.copyfile(ROOT/'.dockerignore',tmp_path/'.dockerignore')
-    command='source ci-pipelines/helpers/meta.sh; rocm_base_refs primus 26.3'
+    command='source ci-pipelines/helpers/meta.sh; rocm_base_refs primus 26.8'
     before=bash(command,cwd=tmp_path).stdout.split()[2]
-    profile=tmp_path/'Alps-Images/ROCm/primus-26.3/profile.env'
+    profile=tmp_path/'Alps-Images/ROCm/primus-26.8/profile.env'
     profile.write_text(profile.read_text().replace('ROCM_PRESERVE_COMPUTE="1"','ROCM_PRESERVE_COMPUTE="0"'))
     assert bash(command,cwd=tmp_path).stdout.split()[2] != before
 
@@ -200,25 +200,28 @@ def test_reference_configuration_installs_no_automatic_hooks(tmp_path, monkeypat
     assert ('defvar HIPBLASLT_TUNING_OVERRIDE_FILE' in config) == historical
 
 
-@pytest.mark.parametrize('suffix,version', [('263','26.3'),('268','26.8')])
-def test_primus_app_uses_canonical_base_and_self_contained_tests(suffix, version):
-    variant = f'megatron-primus{suffix}-rocm'
-    base = bash(f'source ci-pipelines/helpers/meta.sh; rocm_base_refs primus {version}').stdout.split()[2]
+def test_primus_app_uses_canonical_base_and_self_contained_tests():
+    variant = 'megatron-rocm'
+    base = bash('source ci-pipelines/helpers/meta.sh; rocm_base_refs primus 26.8').stdout.split()[2]
     fields = bash(f'source ci-pipelines/helpers/meta.sh; app_refs apertus-2 {variant}').stdout.split()
     assert fields[0] == base
-    recipe = 'Containerfile.megatron.primus268' if suffix == '268' else 'Containerfile.megatron.primus'
-    assert fields[1] == f'Alps-Images/apps/apertus-2/{recipe}'
+    assert fields[1] == 'Alps-Images/apps/apertus-2/Containerfile.megatron.rocm'
+    assert fields[3] == 'localhost/alps-images/apertus-2-megatron-rocm:alps7-dev'
     copy_paths = [line.split()[1] for line in (ROOT/fields[1]).read_text().splitlines()
                   if line.startswith('COPY ') and '/patches/' in line.split()[1]]
-    assert copy_paths == ([
+    assert copy_paths == [
         'Alps-Images/apps/apertus-2/patches/primus268/megatron/',
         'Alps-Images/apps/apertus-2/patches/primus268/uccl/',
-    ] if suffix == '268' else [])
+    ]
     script = bash(f'manual-build/manual-build.sh app apertus-2 {variant}').stdout
     assert f'--build-arg BASE_IMAGE="{base}"' in script
     tests = yaml.safe_load((ROOT/'Alps-Images/apps/apertus-2/ci.yaml').read_text())['tests'][variant]
-    assert {test['name'] for test in tests} == {'stack-smoke','train-resume','pipeline-resume'}
+    assert {test['name'] for test in tests} == {'stack-smoke','uccl-internode','train-resume','pipeline-resume'}
     assert all('/opt/tests/apertus-2/primus/' in test['script'][0] for test in tests)
+    lifetime = next(test for test in tests if test['name'] == 'uccl-internode')
+    assert lifetime['script'] == ['python3 /opt/tests/apertus-2/primus/uccl-lifetime-smoke.py']
+    assert lifetime['variables']['SLURM_NTASKS_PER_NODE'] == '4'
+    assert lifetime['variables']['SLURM_GPU_BIND'] == 'none'
     assert [(test['variables']['APERTUS_TEST_EP'],test['variables']['APERTUS_TEST_PP'])
             for test in tests if 'APERTUS_TEST_EP' in test['variables']] == [('8','1'),('4','2')]
 
@@ -288,7 +291,7 @@ def test_primus_app_hash_covers_archive_gate_patch_and_tests(tmp_path):
     for name in ('Alps-Images','ci-pipelines'):
         shutil.copytree(ROOT/name,tmp_path/name,ignore=shutil.ignore_patterns('__pycache__'))
     shutil.copyfile(ROOT/'.dockerignore',tmp_path/'.dockerignore')
-    command='source ci-pipelines/helpers/meta.sh; app_refs apertus-2 megatron-primus268-rocm'
+    command='source ci-pipelines/helpers/meta.sh; app_refs apertus-2 megatron-rocm'
     before=bash(command,cwd=tmp_path).stdout.split()
     paths=('sources/primus/vendor/megatron-source.tar.gz','sources/primus/kda-gate.py',
            'patches/primus268/megatron/0001-turbo051-private-api-imports.patch','tests/primus/check-stack.py')
@@ -378,49 +381,37 @@ def test_primus_system_aql_policy_is_late_and_not_shared_network_policy():
 def test_primus_build_stages_keep_component_cache_boundaries():
     recipe=(ROOT/'Alps-Images/ROCm/Containerfile.primus-alps').read_text()
     assert recipe.index('sources/purge-network.sh') < recipe.index('install-alps-rocm-stack.sh boost')
-    assert recipe.index('install-alps-rocm-stack.sh ucc') < recipe.index('sources/mpi*')
+    assert recipe.index('install-alps-rocm-stack.sh ucc') < recipe.index('patches/openmpi/') < recipe.index(
+        'install-alps-rocm-stack.sh ompi'
+    ) < recipe.index('install-alps-rocm-stack.sh aws-ofi')
     assert recipe.index('install-alps-rocm-stack.sh aws-ofi') < recipe.index('install-alps-rocm-stack.sh tests')
-    for version in ('26.3', '26.8'):
-        for helper in ('purge-network.sh', 'mpi-install.sh'):
-            assert (ROOT/f'Alps-Images/ROCm/primus-{version}/sources/{helper}').is_file()
-    cleanup=(ROOT/'Alps-Images/ROCm/primus-26.3/sources/purge-network.sh').read_text()
-    assert cleanup.index('apt_mark manual') < cleanup.index('purge_preinstalled_network_stack\n')
-    assert '--compare /opt/alps/primus-compute-before.json' in cleanup
+    cleanup=(ROOT/'Alps-Images/ROCm/primus-26.8/sources/purge-network.sh').read_text()
+    assert 'install-alps-rocm-stack.sh purge' in cleanup
 
 
-@pytest.mark.parametrize('helper', ['mpi-install.sh','mpi4-install.sh','purge-network.sh'])
-@pytest.mark.parametrize('variant', ['', 'primus-26.8','pytorch-rocm10.0-ubuntu24.04-py3.12-torch2.13'])
-def test_private_mpi4_helpers_reject_other_images_before_any_operation(helper, variant):
-    value=bash(f'ROCM_VARIANT_DIR="{variant}" bash Alps-Images/ROCm/primus-26.3/sources/{helper}',check=False)
-    assert value.returncode != 0
-    assert 'restricted to primus-26.3' in value.stderr
-    assert '/opt/alps' not in value.stderr
+def test_retired_primus_selectors_cannot_build():
+    base = yaml.safe_load((ROOT/'Alps-Images/ROCm/ci.yaml').read_text())['variants']
+    app = ROOT/'Alps-Images/apps/apertus-2'
+    assert [entry['variant'] for entry in base if entry['name'] == 'primus'] == ['26.8']
+    tests = yaml.safe_load((app/'ci.yaml').read_text())['tests']
+    variants = bash('source Alps-Images/apps/apertus-2/profile.env; printf "%s" "$APP_VARIANTS"').stdout.split()
+    assert [name for name in variants if name.endswith('-rocm')] == ['megatron-rocm']
+    assert [name for name in tests if name.endswith('-rocm')] == ['megatron-rocm']
+    assert bash('manual-build/manual-build.sh base rocm primus 26.3', check=False).returncode != 0
+    assert bash('manual-build/manual-build.sh app apertus-2 megatron-primus263-rocm', check=False).returncode != 0
+    assert bash('manual-build/manual-build.sh app apertus-2 megatron-primus268-rocm', check=False).returncode != 0
 
 
-def test_only_primus263_selects_mpi4_and_common_default_remains_mpi5():
-    selectors=yaml.safe_load((ROOT/'Alps-Images/ROCm/ci.yaml').read_text())['variants']
-    for selector in selectors:
-        name,version=selector['name'],selector['variant']
-        recipe=bash(f'source ci-pipelines/helpers/meta.sh; rocm_base_refs {name} {version}').stdout.split()[1]
-        text=(ROOT/recipe).read_text()
-        if name=='primus':
-            assert 'sources/mpi*' in text
-            installer=(ROOT/f'Alps-Images/ROCm/primus-{version}/sources/mpi-install.sh').read_text()
-            if version=='26.3':
-                assert 'mpi4-install.sh' in installer
-                assert 'install-alps-rocm-stack.sh ompi' not in installer
-            else:
-                assert 'install-alps-rocm-stack.sh ompi' in installer
-        else:
-            assert 'primus263' not in text
-            assert '/opt/alps/install-alps-rocm-stack.sh\n' in text
+def test_primus_uses_shared_openmpi5_installer():
+    text=(ROOT/'Alps-Images/ROCm/Containerfile.primus-alps').read_text()
+    assert 'RUN bash /opt/alps/install-alps-rocm-stack.sh ompi\n' in text
+    assert 'mpi-install.sh' not in text
     stack=(ROOT/'Alps-Images/ROCm/install-alps-rocm-stack.sh').read_text()
     assert re.search(r'ompi\)\s+build_ompi',stack)
     default=bash('unset OMPI_VER; source Alps-Images/common/alps-stack-versions.env; printf "%s" "$OMPI_VER"').stdout
     assert default.startswith('5.')
     common=(ROOT/'Alps-Images/common/install-alps-hpc-stack.sh').read_text()
     assert 'release/open-mpi/v5.0/' in common
-    assert 'PRIMUS263' not in common
 
 
 def test_primus_inputs_follow_existing_hash_scopes(tmp_path):
@@ -429,28 +420,27 @@ def test_primus_inputs_follow_existing_hash_scopes(tmp_path):
     shutil.copyfile(ROOT/'.dockerignore',tmp_path/'.dockerignore')
     commands=[f'rocm_base_refs {v["name"]} {v["variant"]}' for v in
               yaml.safe_load((ROOT/'Alps-Images/ROCm/ci.yaml').read_text())['variants']]
-    commands += ['app_refs apertus-2 '+v for v in ('megatron-primus263-rocm','megatron-primus268-rocm','megatron-rocm')]
+    rocm_app = 'app_refs apertus-2 megatron-rocm'
+    commands.append(rocm_app)
+    commands += ['app_refs apertus-2 '+v for v in ('megatron-base-cuda', 'megatron-cuda')]
     def refs():
         return {cmd:bash('source ci-pipelines/helpers/meta.sh; '+cmd,cwd=tmp_path).stdout.split()[2] for cmd in commands}
     before=refs()
-    inputs = [(path, {'rocm_base_refs primus 26.3', 'app_refs apertus-2 megatron-primus263-rocm'})
-              for path in (tmp_path/'Alps-Images/ROCm/primus-26.3/sources').rglob('*')]
+    primus_only = {'rocm_base_refs primus 26.8', rocm_app}
+    inputs = [(tmp_path/'Alps-Images/ROCm'/path, primus_only) for path in (
+        'primus-26.8/sources/purge-network.sh', 'sources/primus/check-compute.py',
+    )]
     # Base hashes deliberately cover the complete shared patch tree.
+    # All registered bases, CUDA and ROCm, hash this tree.
     inputs += [(path, set(commands)) for path in (tmp_path/'Alps-Images/patches/openmpi').glob('*.patch')]
-    inputs.append((tmp_path/'Alps-Images/ROCm/sources/primus/check-compute.py',
-                   {'rocm_base_refs primus 26.3', 'rocm_base_refs primus 26.8',
-                    'app_refs apertus-2 megatron-primus263-rocm', 'app_refs apertus-2 megatron-primus268-rocm'}))
     app_patches = tmp_path/'Alps-Images/apps/apertus-2/patches'
-    for path, app in (
-        ('rocm/uccl/0001-alps-cxi-rocm-ep.patch', 'megatron-rocm'),
-        ('primus268/megatron/primus268-source-hashes.json', 'megatron-primus268-rocm'),
-        ('primus268/uccl/0001-alps-cxi-rocm-ep.patch', 'megatron-primus268-rocm'),
+    for path in (
+        'primus268/megatron/primus268-source-hashes.json',
+        'primus268/uccl/0001-alps-cxi-rocm-ep.patch',
     ):
         assert (app_patches/path).is_file()
-        inputs.append((app_patches/path, {'app_refs apertus-2 '+app}))
+        inputs.append((app_patches/path, {rocm_app}))
     for path, expected in inputs:
-        if not path.is_file():
-            continue
         original=path.read_text()
         try:
             path.write_text(original+'\n# content-invalidation probe\n')
@@ -490,44 +480,6 @@ def test_rccl_test_hip_options_survive_cmake_deduplication(tmp_path):
         assert all(args[i+1]=='hip' for i,arg in enumerate(args) if arg=='-x'),args
 
 
-def test_private_mpi4_ofi_patch_applies_and_preserves_pointer_conversion(tmp_path):
-    if not shutil.which('patch') or not shutil.which('cc'):
-        pytest.skip('patch and a C compiler are needed')
-    header=tmp_path/'ompi/mca/mtl/ofi/mtl_ofi_request.h'
-    header.parent.mkdir(parents=True)
-    header.write_text('#ifndef OMPI_MTL_OFI_REQUEST_H\n#define OMPI_MTL_OFI_REQUEST_H\n\n'
-        '#include "mtl_ofi.h"\n\n#define TO_OFI_REQ(_ptr_ctx) \\\n'
-        '    container_of((_ptr_ctx), struct ompi_mtl_ofi_request_t, ctx)\n\n'
-        'typedef enum {\n    OMPI_MTL_OFI_SEND,\n    OMPI_MTL_OFI_RECV\n} kind;\n'
-        'struct ompi_mtl_ofi_request_t { int leading; int ctx; };\n#endif\n')
-    (header.parent/'mtl_ofi.h').write_text('/* libfabric no longer supplies container_of */\n')
-    patch=ROOT/'Alps-Images/patches/openmpi/mpi4-ofi-container.patch'
-    subprocess.run(['patch','--batch','--fuzz=0','-p1','-d',str(tmp_path),'-i',str(patch)],check=True,capture_output=True,text=True)
-    source=tmp_path/'check.c'
-    source.write_text('#include <assert.h>\n#include "ompi/mca/mtl/ofi/mtl_ofi_request.h"\n'
-        'static int calls; static int *once(int *p) { ++calls; return p; }\n'
-        'int main(void) { struct ompi_mtl_ofi_request_t r = {1,2};\n'
-        'assert(TO_OFI_REQ(once(&r.ctx)) == &r); assert(calls == 1); return 0; }\n')
-    subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror',str(source),'-o',str(tmp_path/'check')],check=True,capture_output=True,text=True)
-    subprocess.run([str(tmp_path/'check')],check=True)
-
-
-def test_private_rccl_smi_relink_changes_only_final_link_and_rejects_other_images():
-    import importlib.util
-    path=ROOT/'Alps-Images/ROCm/primus-26.3/sources/mpi4-relink-rccl-smi.py'
-    spec=importlib.util.spec_from_file_location('private_rccl_smi',path)
-    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
-    original=': && /opt/rocm/bin/amdclang++ -shared -o librccl.so.1.0 objects.o -lhip && :'
-    result=module.add_smi_dependency(original,Path('/opt/rocm sdk'))
-    assert result.replace(" -Wl,--no-as-needed -L'/opt/rocm sdk/lib' -lrocm_smi64 -Wl,--as-needed",'')==original
-    for broken in ('clang++ -o main object.o',original.replace('librccl.so.1.0','libother.so')):
-        with pytest.raises(RuntimeError,match='Unexpected pinned'):
-            module.add_smi_dependency(broken,Path('/opt/rocm'))
-    for variant in ('','primus-26.8','pytorch-rocm10.0-ubuntu24.04-py3.12-torch2.13'):
-        value=bash(f'ROCM_VARIANT_DIR="{variant}" python3 {path}',check=False)
-        assert value.returncode!=0 and 'restricted to primus-26.3' in value.stderr
-
-
 def attention_accuracy_policy():
     import runpy
     return runpy.run_path(str(ROOT/'Alps-Images/apps/apertus-2/tests/primus/attention-accuracy.py'))
@@ -554,33 +506,19 @@ def test_attention_policy_rejects_nonfinite_widespread_and_outlier_errors(metric
         attention_accuracy_policy()['validate_gradient_error'](*metrics)
 
 
-def test_private_mpi4_hmem_patch_requires_implicit_device_registration():
-    sources=ROOT/'Alps-Images/ROCm/primus-26.3/sources'
-    patch=(ROOT/'Alps-Images/patches/openmpi/mpi4-ofi-hmem.patch').read_text()
-    additions='\n'.join(line[1:] for line in patch.splitlines() if line.startswith('+') and not line.startswith('+++'))
-    assert 'FI_DIRECTED_RECV | FI_HMEM' in additions
-    assert 'fi_version = FI_VERSION(1, 18);' in additions
-    assert 'hints->domain_attr->mr_mode = FI_MR_ALLOCATED;' in additions
-    # MPI4 has no device MR callbacks; never claim explicit-MR support.
-    assert not re.search(r'^[^/]*mr_mode.*FI_MR_HMEM',additions,flags=re.M)
-    installer=(sources/'mpi4-install.sh').read_text()
-    assert '--fuzz=0' in installer and '-i /opt/alps/patches/openmpi/mpi4-ofi-hmem.patch' in installer
-
-
 def test_primus_training_launcher_clears_only_conflicting_vendor_attention_flags(tmp_path):
     probe=tmp_path/'probe.sh'
     probe.write_text('test -z "${NVTE_FLASH_ATTN+x}${NVTE_FUSED_ATTN+x}${NVTE_UNFUSED_ATTN+x}"\n'
                      'test "$NCCL_P2P_DISABLE" = 1\n')
     tests=yaml.safe_load((ROOT/'Alps-Images/apps/apertus-2/ci.yaml').read_text())['tests']
-    for variant in ('megatron-primus263-rocm','megatron-primus268-rocm'):
-        for test in tests[variant]:
-            if test['name']=='stack-smoke':continue
-            command=test['script'][0]
-            prefix='bash /opt/tests/apertus-2/primus/with-reference-env.sh '
-            assert command.startswith(prefix)
-            command=command.removeprefix(prefix)
-            assert 'env -u NVTE_FLASH_ATTN -u NVTE_FUSED_ATTN -u NVTE_UNFUSED_ATTN bash ' in command
-            command=command.replace('/opt/tests/apertus-2/primus/train-resume.sh',str(probe))
-            env=dict(os.environ,NVTE_FLASH_ATTN='0',NVTE_FUSED_ATTN='1',NVTE_UNFUSED_ATTN='0',NCCL_P2P_DISABLE='1')
-            result=subprocess.run(['bash','-c',command],env=env,text=True,capture_output=True)
-            assert result.returncode==0,result.stdout+result.stderr
+    for test in tests['megatron-rocm']:
+        if test['name'] not in {'train-resume', 'pipeline-resume'}:continue
+        command=test['script'][0]
+        prefix='bash /opt/tests/apertus-2/primus/with-reference-env.sh '
+        assert command.startswith(prefix)
+        command=command.removeprefix(prefix)
+        assert 'env -u NVTE_FLASH_ATTN -u NVTE_FUSED_ATTN -u NVTE_UNFUSED_ATTN bash ' in command
+        command=command.replace('/opt/tests/apertus-2/primus/train-resume.sh',str(probe))
+        env=dict(os.environ,NVTE_FLASH_ATTN='0',NVTE_FUSED_ATTN='1',NVTE_UNFUSED_ATTN='0',NCCL_P2P_DISABLE='1')
+        result=subprocess.run(['bash','-c',command],env=env,text=True,capture_output=True)
+        assert result.returncode==0,result.stdout+result.stderr

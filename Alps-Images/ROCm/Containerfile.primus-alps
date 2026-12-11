@@ -5,10 +5,10 @@ FROM ${BASE_IMAGE}
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ARG ALPS_ROCM_VERSION
-# Primus26.3 bakes ROCM_VERSION=72000; avoid that ENV shadowing the build ARG.
+# Set ROCM_VERSION from the checked-in profile, not the upstream image environment.
 ENV ROCM_VERSION=${ALPS_ROCM_VERSION} \
     PYTHONDONTWRITEBYTECODE=1
-# Profile-selected SDK location: system (/opt/rocm) for 26.3, wheel for 26.8.
+# The Primus profile selects the vendor-initialized wheel SDK.
 ARG ROCM_SDK_LAYOUT
 # Preserve vendor compute: forbid missing SDK-wheel installs and skip SDK init
 # and Torch/AMD-SMI modifications; RCCL and Alps networking are still rebuilt.
@@ -56,9 +56,8 @@ RUN bash /opt/alps/install-alps-rocm-stack.sh ucx
 ARG UCC_VERSION=""
 RUN bash /opt/alps/install-alps-rocm-stack.sh ucc
 ARG OMPI_VER=""
-COPY Alps-Images/ROCm/${ROCM_VARIANT_DIR}/sources/mpi* /opt/alps/primus/
 COPY Alps-Images/patches/openmpi/ /opt/alps/patches/openmpi/
-RUN bash /opt/alps/primus/mpi-install.sh
+RUN bash /opt/alps/install-alps-rocm-stack.sh ompi
 ARG AWS_OFI_NCCL_REPO=""
 ARG AWS_OFI_NCCL_COMMIT=""
 ARG AWS_OFI_NCCL_PATCH=""
@@ -90,7 +89,6 @@ RUN bash /opt/alps/run-alps-variant-hooks.sh /opt/alps/rocm-variant "ROCM_VARIAN
 # Primus26.8 enables device-memory AQL rings. On Beverin MI300A the vendor
 # HIP/rocprofiler launch path segfaults before the first kernel with that policy.
 # Keep system-memory rings without changing vendor compute binaries or networking.
-# The older26.3 runtime ignores this newer flag; its reference numerics also pass.
 # A normal container environment override (including an empty value) is preserved.
 ENV DEBUG_CLR_AQL_DEV_QUEUE=0
 ARG OCI_SOURCE="unknown"

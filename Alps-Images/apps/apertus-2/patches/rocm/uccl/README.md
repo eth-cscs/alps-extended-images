@@ -2,7 +2,7 @@
 
 Primus 26.8 uses `fdfd78fc3fc94600e11f992a6e189fd589bc4849`, the same upstream revision as the full CUDA Megatron image.
 Its [`patches/primus268/uccl/`](../../primus268/uccl/) patch set keeps the minimal HIP/CXI corrections and the Torch-owned communication stream; upstream [#1168](https://github.com/uccl-project/uccl/pull/1168) replaces the local RDMA scratch-ownership hunk.
-The historical audit below describes the `52d4184` generation, which remains the training pin for plain `megatron-rocm`.
+The historical audit below describes the `52d4184` generation used by the retired non-Primus ROCm image.
 
 The audited pin was `52d4184c89deb5631be6dac6a9b1c40896c9e26e`, verified as upstream HEAD during preparation.
 This supersedes `18b588a048a3a3fe3d4bd60aa5678c66e284df31`; serving images and their independent pins/patches are not changed.
@@ -10,7 +10,7 @@ Both patches are checked and applied in name order, and the image metadata check
 The deeper history review below supersedes the initial source-only judgment that every retained correction was necessary.
 The working recipe now removes the redundant cleanup relocation/barrier, makes CXI NUMA affinity follow the selected physical NIC rank, and passes borrowed communication streams by an optional trailing native keyword without shifting existing positional arguments.
 At the audited pin, Primus 26.8 selected the minimal HIP/CXI patch (then under `patches/rocm/uccl-primus268/`) plus the shared ownership patch; its min/max, volatile-snapshot and builtin-math rewrites were removed after successful joint host/device code generation on the exact stack.
-The older non-Primus ROCm10.0 target retains its separate compiler-compatibility0001patch because this audit did not establish removal safety on that unrelated toolchain.
+The retired non-Primus ROCm 10.0 target used a separate compiler-compatibility patch because this audit did not establish removal safety on its toolchain.
 The base reference is unchanged by these app-only corrections; the app receives a separate source snapshot through `build.py`.
 
 | Correction | Disposition at52d4184 | Reason |

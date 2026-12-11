@@ -633,8 +633,7 @@ install_rocm_sdk_wheels() {
     fi
 }
 
-# Primus 26.3 predates the wheel SDK layout. Reuse its complete system SDK;
-# never install a newer wheel runtime alongside the vendor compute stack.
+# Reuse a complete system SDK rather than installing an additional wheel runtime.
 bootstrap_rocm_system() {
     local prefix="${ROCM_PATH:-/opt/rocm}" actual
     prefix="$(readlink -f "$prefix")"

@@ -41,7 +41,7 @@ def check_optimizer_gpu(torch):
         ])
         batched = newton_schulz(grads, steps=5, coefficient_type='polar_express')
         tp1 = torch.stack([
-            newton_schulz_tp(grad, steps=5, coefficient_type='polar_express')
+            newton_schulz_tp(grad, steps=5, coefficient_type='polar_express', tp_group=None)
             for grad in grads
         ])
         assert torch.isfinite(expected).all().item()

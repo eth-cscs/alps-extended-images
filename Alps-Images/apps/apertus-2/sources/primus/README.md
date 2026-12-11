@@ -1,15 +1,15 @@
 # Primus Apertus2 provenance and acceptance
 
-These are independent reference-derived candidates, not replacements for `megatron-rocm` or claims of full-model acceptance.
-Primus 26.3 is the reference-generation baseline; 26.8 uses a newer compute stack with a version-gated Turbo API adapter.
-Both use our RCCL and Alps network stack, retaining P2P off and all other Alps communication defaults.
+The sole Apertus2 ROCm target, `megatron-rocm`, is built from Primus 26.8.
+This recipe consolidation is not a claim of full-model numerical equivalence or checkpoint compatibility with the retired ROCm image.
+It uses Alps RCCL, Open MPI 5, and the rest of the shared Alps network stack, with P2P off by default.
 
 ## Reproducible inputs
 
 - Megatron: exact committed tree `d1277d86e0c1925f8438fd7630d86d05ab398dcd`, Git tree `34b2f06da4a9ad5488320e8447075735059799ec`.
 - Archive: `vendor/megatron-source.tar.gz`, SHA-256 `0ae108a350f69b4d4ce3e95ad75e6d7eb083edc773407144d76b9e5ddb11f9f5`, with per-file and symlink identity in `vendor/manifest.json`.
 - The archive contains the committed reference source and licenses, not uncommitted edits, scratch binaries, external caches or recursive `_research` submodule contents.
-- Emerging-Optimizers: Primus 26.3 retains upstream 0.3.1 (`1f29ffd2acbf047f3dd3efdd8e9469d9305a8f77`); Primus 26.8 uses upstream 0.4.0 (`925e1bfe32b37f5e3d52afdbeb24cfaf2df85c00`), matching the full CUDA image.
+- Emerging-Optimizers: upstream 0.4.0 (`925e1bfe32b37f5e3d52afdbeb24cfaf2df85c00`), matching the full CUDA image.
 - The 26.8 optimizer pin changes the default Newton–Schulz epsilon from `1e-7` to `1e-15`; the GPU stack smoke checks batched and TP1 calls on ordinary, tiny and zero matrices.
 - FLA/fla-core: PyPI0.5.2 wheels with hashes in `requirements.lock`, replacing only `ops/kda/gate.py` with reference SHA-256 `b350410cc605d1b3fac082d1e8384d7e9897e3aaa36c00f3d01d8d7fd48320ae`.
 - `reference.env`: explicitly selected settings for the bundled reference source and its image-local tests.
@@ -38,21 +38,19 @@ Existing published images retain their original behavior; this change takes effe
 The installer uses `--no-deps` and base constraints to avoid implicit compute upgrades.
 The source's storage-sharing C++ extension and dataset helpers are rebuilt for the image ABI.
 The26.8 candidate adds native training UCCL and an AITER JIT seed in independent layers of the same image; it does not rebuild vendor TE, Torch or AITER or import Imanol's communication overrides.
-The two app targets conservatively hash the complete app `sources/` tree, selected tests/Containerfile/profile/compatibility patches and canonical base reference.
-Primus 26.3 retains the exact reference source and does not copy or apply app patches.
+The Primus target conservatively hashes the complete app `sources/` tree, selected tests, Containerfile, profile and compatibility patches, and canonical base reference.
 The26.8 upstream API probe confirmed that Turbo0.5.1 moved its offset helper and removed older private CU/gfx950/Origami helpers.
 Its version-gated app-local patch in `patches/primus268/megatron/` changes only `beverin_turbo.py`, `beverin_gg.py` and `beverin_vk.py`: use the relocated offset/CU helpers, retain the newer vendor Origami selector, and explicitly constrain the reference pointer kernels to this profile's `gfx942` target rather than calling removed gfx950 knobs.
 It neither modifies vendor Turbo files nor disables the pointer-GEMM/fused-wgrad paths.
 `source-identity.json` records applied patch hashes and expected post-patch file identities, while the original archive remains unchanged.
 The adapter is CPU source-validated and passes standalone reference pointer-GEMM forward/dgrad/fused-wgrad checks on the upstream26.8 compute stack with system-memory AQL rings.
-Both Primus bases set `DEBUG_CLR_AQL_DEV_QUEUE=0` as a late-layer MI300 compatibility default: vendor26.8 otherwise segfaulted on its first simple Torch GPU fill, before reference kernels.
-The older26.3 runtime is unaffected by this newer knob and passes the same numerical control.
+The Primus base sets `DEBUG_CLR_AQL_DEV_QUEUE=0` as a late-layer MI300 compatibility default: vendor26.8 otherwise segfaulted on its first simple Torch GPU fill, before reference kernels.
 This does not change vendor compute binaries, `GPU_USE_DEVICE_QUEUE`, RCCL or Alps network defaults.
 New-image stack checks, multi-node communication and training/restart acceptance are still required.
 
 ## Acceptance gates
 
-1. Compile each base and verify before/after vendor compute fingerprints.
+1. Compile the base and verify before/after vendor compute fingerprints.
 2. Verify actual RCCL/plugin/libfabric/CXI loading and a single-GPU numerical smoke.
 3. Export and independently verify complete SquashFS data readability and checksum, then pass base environment and multi-node collective tests.
 4. Build the matching app from its canonical base only after base validation.
@@ -66,14 +64,14 @@ Consult image-specific CI records and retained run artifacts for outcomes; recip
 
 ## Combined26.8 training components
 
-The `megatron-primus268-rocm` selector uses `Containerfile.megatron.primus268` and the canonical `primus-rocm:26.8` base derived by `meta.sh`.
+The `megatron-rocm` selector uses `Containerfile.megatron.rocm` and the canonical `primus-rocm:26.8` base derived by `meta.sh`.
 Its upstream base is pinned to `docker.io/rocm/primus@sha256:79629b5e5ba4fcfef1d49cfd9dc5247681243437e7fd1db815279870f41c1b3c`, with ROCm10.1.0 and rocm-systems `6b0e43f341195e203754e08f850e437ff2fc09f9` for RCCL.
 The existing vendor Torch2.14.0+rocm10.1.0, Triton3.8.0+git669b31ac.rocm10.1.0 and amd-aiter0.1.22.post1 are preserved by the final complete vendor-compute fingerprint check.
 UCCL is pinned in `uccl-268-pins.sh` at `fdfd78fc3fc94600e11f992a6e189fd589bc4849`, matching the full CUDA image.
 Only `ep/setup.py` and the public DeepEP wrapper are built, never `build_inner.sh` or a serving/P2P stack.
 The [UCCL patch disposition](../../patches/rocm/uccl/README.md) records retained and superseded corrections.
 The 26.8 Containerfile uses the minimal HIP-launch/ROCR/CXI patch and a stream-only ownership patch in `patches/primus268/uccl/`.
-The 26.8 app hashes `patches/primus268/` only; plain `megatron-rocm` hashes its separate `patches/rocm/` tree.
+The app hashes the selected `patches/primus268/` tree and the tests and sources used by the recipe.
 Upstream #1168 supersedes the old local RDMA scratch-ownership hunk; the Torch-owned communication stream still protects allocator-recorded storage after Buffer destruction.
 The legacy min/max, volatile-snapshot and builtin-math rewrites are not copied into or applied by the 26.8 candidate; the historical codegen check was on `52d4184`, not the refreshed pin.
 No network defaults change, and this candidate makes no P2P-correctness claim.

@@ -779,8 +779,8 @@ def test_schema_current_repo_metadata_is_valid(gen, monkeypatch):
         gen.validate_app_ci(path, variants, gen.load_yaml(path), families)
 
 
-@pytest.mark.parametrize('version,suffix', [('26.3','263'),('26.8','268')])
-def test_primus_app_waits_for_all_base_validations(monkeypatch, gen, version, suffix):
+def test_primus_app_waits_for_all_base_validations(monkeypatch, gen):
+    version = '26.8'
     for key, value in {
         'IMAGE_PREFIX': 'registry/alps', 'GHCR_IMAGE_PREFIX': 'ghcr/alps',
         'ALPS_REV': 'alps7-dev', 'CI_COMMIT_SHORT_SHA': 'abc123',
@@ -789,14 +789,14 @@ def test_primus_app_waits_for_all_base_validations(monkeypatch, gen, version, su
         monkeypatch.setenv(key, value)
     fake_registry(monkeypatch, gen, {})
     base = gen.base_env('rocm', 'primus', version)
-    app = gen.app_env('apertus-2', f'megatron-primus{suffix}-rocm')
+    app = gen.app_env('apertus-2', 'megatron-rocm')
     assert app['BASE_IMAGE'] == base['CANON_IMAGE_REF']
     child = gen.Child()
     base_tests = gen.load_yaml(ROOT/'Alps-Images/ROCm/ci.yaml')['tests']
     mark = gen.add_base(child, base, base_tests, valid=False)
     tests = gen.load_yaml(ROOT/'Alps-Images/apps/apertus-2/ci.yaml')['tests'][app['VARIANT']]
     gen.add_app(child, app, tests, {base['CANON_IMAGE_REF']:mark}, {base['CANON_IMAGE_REF']:False})
-    prefix = f'app-apertus-2-megatron-primus{suffix}-rocm'
+    prefix = 'app-apertus-2-megatron-rocm'
     assert child.data[f'build-{prefix}']['needs'] == [mark]
     assert child.data[mark]['needs'] == [f'test-base-primus-rocm-{version.replace(".","-")}-env',
                                          f'test-base-primus-rocm-{version.replace(".","-")}-rccl',

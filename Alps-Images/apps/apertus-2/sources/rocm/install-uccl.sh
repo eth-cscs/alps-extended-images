@@ -3,7 +3,7 @@ set -euo pipefail
 
 # shellcheck source=Alps-Images/common/package-helpers.sh
 source /opt/alps/package-helpers.sh
-# shellcheck source=Alps-Images/apps/apertus-2/sources/rocm/versions.env
+# shellcheck source=Alps-Images/apps/apertus-2/sources/primus/uccl-268-pins.sh
 source /opt/alps/apertus2-rocm/versions.env
 
 : "${UCCL_REPO:?UCCL_REPO must be set in versions.env}"
