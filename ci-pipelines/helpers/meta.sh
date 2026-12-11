@@ -422,7 +422,6 @@ rocm_base_refs() {
   base_image_ref="$(rocm_base_image_ref "$rocm_name" "$rocm_variant")"
 
   local -a hash_paths=("$dockerfile" "$rocm_installer" "$rocm_components" "$rocm_runtime_env" "$common_dir" "$patches_dir" "$image_dir")
-  [[ "$rocm_name" != primus ]] || hash_paths+=(Alps-Images/ROCm/sources/primus)
   [[ ! -f .dockerignore ]] || hash_paths+=(.dockerignore)
   local name="${rocm_name}-rocm"
   local tag="${rocm_variant}-${ALPS_REV}"

@@ -380,6 +380,10 @@ def test_primus_system_aql_policy_is_late_and_not_shared_network_policy():
 
 def test_primus_build_stages_keep_component_cache_boundaries():
     recipe=(ROOT/'Alps-Images/ROCm/Containerfile.primus-alps').read_text()
+    check_copy = 'COPY Alps-Images/ROCm/${ROCM_VARIANT_DIR}/sources/check-compute.py /opt/alps/check-primus-compute.py'
+    assert recipe.index('ARG ROCM_VARIANT_DIR') < recipe.index(check_copy) < recipe.index(
+        'check-primus-compute.py --write'
+    ) < recipe.index('install-alps-rocm-stack.sh bootstrap')
     assert recipe.index('sources/purge-network.sh') < recipe.index('install-alps-rocm-stack.sh boost')
     assert recipe.index('install-alps-rocm-stack.sh ucc') < recipe.index('patches/openmpi/') < recipe.index(
         'install-alps-rocm-stack.sh ompi'
@@ -428,7 +432,7 @@ def test_primus_inputs_follow_existing_hash_scopes(tmp_path):
     before=refs()
     primus_only = {'rocm_base_refs primus 26.8', rocm_app}
     inputs = [(tmp_path/'Alps-Images/ROCm'/path, primus_only) for path in (
-        'primus-26.8/sources/purge-network.sh', 'sources/primus/check-compute.py',
+        'primus-26.8/sources/purge-network.sh', 'primus-26.8/sources/check-compute.py',
     )]
     # Base hashes deliberately cover the complete shared patch tree.
     # All registered bases, CUDA and ROCm, hash this tree.

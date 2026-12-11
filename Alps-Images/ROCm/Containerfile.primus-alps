@@ -22,10 +22,10 @@ COPY Alps-Images/common/alps-stack-versions.env /opt/alps/alps-stack-versions.en
 COPY Alps-Images/common/install-alps-hpc-stack.sh /opt/alps/install-alps-hpc-stack.sh
 COPY Alps-Images/ROCm/install-alps-rocm-components.sh /opt/alps/install-alps-rocm-components.sh
 COPY Alps-Images/ROCm/install-alps-rocm-stack.sh /opt/alps/install-alps-rocm-stack.sh
-COPY Alps-Images/ROCm/sources/primus/check-compute.py /opt/alps/check-primus-compute.py
+ARG ROCM_VARIANT_DIR
+COPY Alps-Images/ROCm/${ROCM_VARIANT_DIR}/sources/check-compute.py /opt/alps/check-primus-compute.py
 RUN python3 /opt/alps/check-primus-compute.py --write /opt/alps/primus-compute-before.json \
     && bash /opt/alps/install-alps-rocm-stack.sh bootstrap
-ARG ROCM_VARIANT_DIR
 COPY Alps-Images/ROCm/${ROCM_VARIANT_DIR}/sources/purge-network.sh /opt/alps/primus/purge-network.sh
 RUN bash /opt/alps/primus/purge-network.sh
 ARG BOOST_VER=""
