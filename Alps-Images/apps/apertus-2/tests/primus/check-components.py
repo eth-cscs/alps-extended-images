@@ -34,10 +34,13 @@ def main():
     import torch
     from uccl import ep
     from deep_ep import Buffer, Config
+    from component_pins import read_pins
 
     source = Path('/opt/uccl')
+    repo, ref = read_pins(Path('/opt/alps/apertus2-primus/versions.env'), 'UCCL_REPO', 'UCCL_REF')
+    origin = subprocess.check_output(['git', '-C', str(source), 'remote', 'get-url', 'origin'], text=True).strip()
     revision = subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True).strip()
-    assert revision == 'fdfd78fc3fc94600e11f992a6e189fd589bc4849', revision
+    assert (origin, revision) == (repo, ref), (origin, revision)
     extension = Path(ep.__file__).resolve()
     assert 'site-packages/uccl/' in str(extension), extension
     assert extension.read_bytes() == (source / 'uccl' / extension.name).read_bytes()

@@ -82,124 +82,6 @@ def test_primus_profile_changes_invalidate_the_selected_base(tmp_path):
     assert bash(command,cwd=tmp_path).stdout.split()[2] != before
 
 
-def source_installer():
-    import importlib.util
-    path = ROOT/'Alps-Images/apps/apertus-2/sources/primus/install-source.py'
-    spec = importlib.util.spec_from_file_location('primus_source', path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def test_reference_archive_is_self_contained_and_exact(tmp_path):
-    import hashlib
-    vendor = ROOT/'Alps-Images/apps/apertus-2/sources/primus/vendor'
-    destination = tmp_path/'megatron'
-    source_installer().install(vendor, destination)
-    manifest = json.loads((vendor/'manifest.json').read_text())
-    assert manifest['revision'] == 'd1277d86e0c1925f8438fd7630d86d05ab398dcd'
-    assert (destination/'LICENSE').is_file()
-    assert len(manifest['files']) > 2000
-    for name, sha in manifest['files'].items():
-        assert hashlib.sha256((destination/name).read_bytes()).hexdigest() == sha
-
-
-@pytest.mark.parametrize('unsafe', ['../escape', '/absolute', 'duplicate'])
-def test_reference_archive_rejects_unsafe_paths(tmp_path, unsafe):
-    import hashlib
-    import io
-    import tarfile
-    archive = tmp_path/'source.tar.gz'
-    with tarfile.open(archive, 'w:gz') as stream:
-        for name in (['duplicate', 'duplicate'] if unsafe == 'duplicate' else [unsafe]):
-            member = tarfile.TarInfo(name); member.size = 1
-            stream.addfile(member, io.BytesIO(b'x'))
-    (tmp_path/'manifest.json').write_text(json.dumps(dict(archive=archive.name,
-        archive_sha256=hashlib.sha256(archive.read_bytes()).hexdigest(),
-        files={unsafe: hashlib.sha256(b'x').hexdigest()})))
-    with pytest.raises(RuntimeError, match='Unsafe/duplicate'):
-        source_installer().install(tmp_path, tmp_path/'destination')
-
-
-def test_reference_environment_preserves_empty_and_explicit_overrides():
-    runtime = 'Alps-Images/apps/apertus-2/sources/primus/reference.env'
-    value = bash('source Alps-Images/common/alps-runtime.common.env; '
-                 'BEVERIN_T6_EP=; BEVERIN_TURBO_GG=custom; NCCL_P2P_DISABLE=1; '
-                 f'source {runtime}; '
-                 '[[ "$BEVERIN_T6_EP" == "" && "$BEVERIN_TURBO_GG" == custom && "$NCCL_P2P_DISABLE" == 1 ]]')
-    assert value.returncode == 0
-    text = (ROOT/runtime).read_text()
-    assert not re.search(r'^defvar (?:NCCL_|FI_|HSA_)', text, flags=re.M)
-
-
-@pytest.mark.parametrize('inherited', [False, True])
-@pytest.mark.parametrize('exit_code', [0, 23])
-def test_reference_wrapper_in_child_shell(tmp_path, inherited, exit_code):
-    common = ROOT / 'Alps-Images/common'
-    app = ROOT / 'Alps-Images/apps/apertus-2'
-    runtime = tmp_path / 'env'
-    runtime.mkdir()
-    # Use the installed runtime layout without touching host /opt or requiring GPUs.
-    fragments = [common / 'alps-runtime.common.env', common / 'alps-runtime.nccl-like.env',
-                 ROOT / 'Alps-Images/ROCm/alps-runtime.rocm.env']
-    (runtime / 'alps-runtime.env').write_text(''.join(path.read_text() for path in fragments))
-    hook = runtime / 'source-alps-env.sh'
-    hook.write_text((common / hook.name).read_text().replace('/opt/alps/env', str(runtime)))
-    reference = tmp_path / 'reference.env'
-    shutil.copyfile(app / 'sources/primus/reference.env', reference)
-    wrapper = tmp_path / 'with-reference-env.sh'
-    wrapper.write_text((app / 'tests/primus' / wrapper.name).read_text()
-                       .replace('/opt/alps/env', str(runtime))
-                       .replace('/opt/alps/apertus2-primus/reference.env', str(reference)))
-    probe = tmp_path / 'probe.sh'
-    probe.write_text('set -euo pipefail\n'
-                     '[[ "$BEVERIN_T6_EP" == "" && "$BEVERIN_TURBO_GG" == custom ]]\n'
-                     '[[ "$BEVERIN_AITER_ATTN" == 1 && "$FI_PROVIDER" == cxi ]]\n'
-                     '[[ "$NCCL_NET" == "AWS Libfabric" && "$NCCL_P2P_DISABLE" == 1 ]]\n'
-                     '[[ "$#" == 1 && "$1" == "argument with spaces" ]]\n'
-                     'echo probe-reached\n'
-                     f'exit {exit_code}\n')
-    # BASH_ENV runs before the wrapper, just as it does in the container.
-    # Only the exported marker and defaults survive exec into a fresh bash.
-    setup = f'source "{hook}"; declare -F defvar >/dev/null; ' if inherited else ''
-    value = bash('unset ALPS_EXTENDED_IMAGES_ENV_SOURCED; unset -f defvar; '
-                 'export BEVERIN_T6_EP= BEVERIN_TURBO_GG=custom NCCL_P2P_DISABLE=1; '
-                 + setup + f'BASH_ENV="{hook}" bash "{wrapper}" bash "{probe}" "argument with spaces"',
-                 check=False)
-    assert value.returncode == exit_code, value.stdout + value.stderr
-    assert value.stdout.strip() == 'probe-reached'
-
-
-@pytest.mark.parametrize('historical', [False, True])
-def test_reference_configuration_installs_no_automatic_hooks(tmp_path, monkeypatch, historical):
-    from importlib import metadata
-    import site
-
-    app = ROOT / 'Alps-Images/apps/apertus-2/sources/primus'
-    root = tmp_path / 'apertus2-primus'
-    root.mkdir()
-    shutil.copyfile(app / 'reference.env', root / 'reference.env')
-    runtime = tmp_path / 'env/alps-runtime.env'
-    runtime.parent.mkdir()
-    runtime.write_text('# base runtime only\n')
-    packages = tmp_path / 'site-packages'
-    packages.mkdir()
-    monkeypatch.setattr(site, 'getsitepackages', lambda: [str(packages)])
-    versions = {'triton': '3.6.0' if historical else '3.8.0',
-                'torch': '2.10.0+git94c6e04' if historical else '2.14.0+rocm10.1.0'}
-    monkeypatch.setattr(metadata, 'version', versions.__getitem__)
-    # Execute the real configuration step with all image paths redirected.
-    step = (app / 'install.sh').read_text().split('    reference-config)', 1)[1]
-    code = step.split("<<'PYTHON'\n", 1)[1].split('\nPYTHON', 1)[0]
-    exec(compile(code.replace('/opt/alps', str(tmp_path)), 'reference-config', 'exec'), {})
-    assert runtime.read_text() == '# base runtime only\n'
-    assert not list(packages.iterdir())
-    config = (root / 'reference.env').read_text()
-    assert 'B2_AUTOTUNE' not in config
-    assert ('defvar FLA_CONFIG_DIR' in config) == historical
-    assert ('defvar HIPBLASLT_TUNING_OVERRIDE_FILE' in config) == historical
-
-
 def test_primus_app_uses_canonical_base_and_self_contained_tests():
     variant = 'megatron-rocm'
     base = bash('source ci-pipelines/helpers/meta.sh; rocm_base_refs primus 26.8').stdout.split()[2]
@@ -210,161 +92,30 @@ def test_primus_app_uses_canonical_base_and_self_contained_tests():
     copy_paths = [line.split()[1] for line in (ROOT/fields[1]).read_text().splitlines()
                   if line.startswith('COPY ') and '/patches/' in line.split()[1]]
     assert copy_paths == [
-        'Alps-Images/apps/apertus-2/patches/primus268/megatron/',
         'Alps-Images/apps/apertus-2/patches/primus268/uccl/',
+        'Alps-Images/apps/apertus-2/patches/primus268/fla/',
     ]
     script = bash(f'manual-build/manual-build.sh app apertus-2 {variant}').stdout
     assert f'--build-arg BASE_IMAGE="{base}"' in script
     tests = yaml.safe_load((ROOT/'Alps-Images/apps/apertus-2/ci.yaml').read_text())['tests'][variant]
-    assert {test['name'] for test in tests} == {'stack-smoke','uccl-internode','train-resume','pipeline-resume'}
-    assert all('/opt/tests/apertus-2/primus/' in test['script'][0] for test in tests)
+    assert {test['name'] for test in tests} == {'stack-smoke', 'uccl-internode'}
+    assert tests[0]['script'] == ['python3 /opt/tests/apertus-2/primus/check-stack.py']
     lifetime = next(test for test in tests if test['name'] == 'uccl-internode')
     assert lifetime['script'] == ['python3 /opt/tests/apertus-2/primus/uccl-lifetime-smoke.py']
     assert lifetime['variables']['SLURM_NTASKS_PER_NODE'] == '4'
     assert lifetime['variables']['SLURM_GPU_BIND'] == 'none'
-    assert [(test['variables']['APERTUS_TEST_EP'],test['variables']['APERTUS_TEST_PP'])
-            for test in tests if 'APERTUS_TEST_EP' in test['variables']] == [('8','1'),('4','2')]
 
 
-def test_restore_observer_requires_native_checkpoint_ancestry():
-    import ast
-    import sys
-    from types import SimpleNamespace
-    path = ROOT/'Alps-Images/apps/apertus-2/tests/primus/train-entry.py'
-    tree = ast.parse(path.read_text())
-    observer = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'observe')
-    namespace = dict(sys=sys, restore={'checkpoint': [], 'optimizer': [], 'rng': []})
-    exec(compile(ast.Module(body=[observer], type_ignores=[]), str(path), 'exec'), namespace)
-    def native_function(text, filename):
-        scope = {}
-        exec(compile(text, filename, 'exec'), scope)
-        return scope
-    optimizer = native_function('def load_state_dict_from_file(filename): return None',
-        '/opt/megatron-lm/megatron/core/optimizer/layer_wise_optimizer.py')['load_state_dict_from_file']
-    cpu = native_function('def set_rng_state(state): return None', '/opt/venv/torch/random.py')['set_rng_state']
-    cuda = native_function('def set_rng_state(state): return None', '/opt/venv/torch/cuda/random.py')['set_rng_state']
-    scope = dict(SimpleNamespace=SimpleNamespace, optimizer=optimizer, cpu=cpu, cuda=cuda)
-    exec(compile('def load_checkpoint():\n'
-        '    args=SimpleNamespace(no_load_optim=False,no_load_rng=False,finetune=False)\n'
-        '    optimizer("sidecar.pt");cpu(None);cuda(None)\n'
-        '    return (2, 123)\n', '/opt/megatron-lm/megatron/training/checkpointing.py', 'exec'), scope)
-    previous = sys.getprofile()
-    try:
-        sys.setprofile(namespace['observe'])
-        cpu(None);cuda(None);optimizer('not-a-restore.pt')
-        assert namespace['restore'] == {'checkpoint': [], 'optimizer': [], 'rng': []}
-        scope['load_checkpoint']()
-        assert sys.getprofile() is None
-    finally:
-        sys.setprofile(previous)
-    assert namespace['restore']['checkpoint'][0]['result'] == (2, 123)
-    assert namespace['restore']['optimizer'] == ['sidecar.pt']
-    assert namespace['restore']['rng'] == ['cpu', 'cuda']
-
-
-@pytest.mark.parametrize('turbo,torch,modified', [('0.2.0+3cd482d','2.10.0+git94c6e04',False),
-                                               ('0.5.1.dev7','2.14.0+rocm10.1.0',True)])
-def test_reference_adapter_is_exact_and_version_gated(tmp_path, turbo, torch, modified):
-    import importlib.util
+def test_rocm_image_and_tests_do_not_bundle_the_reference():
     app = ROOT/'Alps-Images/apps/apertus-2'
-    root = tmp_path/'install'
-    root.mkdir()
-    shutil.copytree(app/'sources/primus/vendor',root/'vendor')
-    if modified:
-        shutil.copytree(app/'patches/primus268/megatron',root/'patches')
-    source=tmp_path/'megatron'
-    source_installer().install(root/'vendor',source)
-    path=app/'sources/primus/prepare-source.py'
-    spec=importlib.util.spec_from_file_location('prepare_primus',path)
-    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
-    module.prepare(root,source,turbo,torch)
-    identity=json.loads((root/'source-identity.json').read_text())
-    original=json.loads((root/'vendor/manifest.json').read_text())
-    changed={name for name,sha in identity['files'].items() if sha != original['files'][name]}
-    assert changed == (set(json.loads((root/'patches/primus268-source-hashes.json').read_text())) if modified else set())
-    assert len(identity['applied_patches']) == int(modified)
-    with pytest.raises(RuntimeError,match='Unaudited'):
-        module.prepare(root,source,'0.6.0',torch)
-
-
-def test_primus_app_hash_covers_archive_gate_patch_and_tests(tmp_path):
-    for name in ('Alps-Images','ci-pipelines'):
-        shutil.copytree(ROOT/name,tmp_path/name,ignore=shutil.ignore_patterns('__pycache__'))
-    shutil.copyfile(ROOT/'.dockerignore',tmp_path/'.dockerignore')
-    command='source ci-pipelines/helpers/meta.sh; app_refs apertus-2 megatron-rocm'
-    before=bash(command,cwd=tmp_path).stdout.split()
-    paths=('sources/primus/vendor/megatron-source.tar.gz','sources/primus/kda-gate.py',
-           'patches/primus268/megatron/0001-turbo051-private-api-imports.patch','tests/primus/check-stack.py')
-    for name in paths:
-        path=tmp_path/'Alps-Images/apps/apertus-2'/name
-        original=path.read_bytes()
-        try:
-            path.write_bytes(original+b'\n# content-invalidation-probe\n')
-            changed=bash(command,cwd=tmp_path).stdout.split()
-            assert changed[0]==before[0], 'App-only changes must not alter canonical base'
-            assert changed[2]!=before[2], name
-        finally:
-            path.write_bytes(original)
-
-
-@pytest.mark.parametrize('broken', [None,'nan-loss','inf-norm','skipped-update','nan-update','missing-rank','wrong-restore-owner','missing-rng','wrong-source','missing-banner','wrong-banner-iteration','metric-rank-only-banner'])
-@pytest.mark.parametrize('check_rank', ['all','7'])
-def test_checkpoint_acceptance_rejects_incomplete_or_false_evidence(tmp_path, monkeypatch, broken, check_rank):
-    import sys
-    from types import ModuleType, SimpleNamespace
-    ranks=tmp_path/'ranks';ranks.mkdir()
-    checkpoints=tmp_path/'checkpoints';checkpoints.mkdir()
-    manifest=tmp_path/'source-identity.json'
-    manifest.write_text(json.dumps({'files':{'source.py':'source-sha'}}))
-    for stage,iteration in enumerate((2,4)):
-        for rank in range(8):
-            model=checkpoints/f'iter_{iteration:07d}'/f'mp_rank_{rank}'/'model_optim_rng.pt'
-            model.parent.mkdir(parents=True)
-            model.write_text('model-state')
-            optimizer=model.with_name(f'layer_wise_optimizer_{rank}.pt')
-            optimizer.write_text('optimizer-state')
-            loaded=(checkpoints/'iter_0000002'/f'mp_rank_{rank}'/optimizer.name)
-            restore={'checkpoint':[{'result':[2,0],'no_load_optim':False,'no_load_rng':False,'finetune':False}],
-                     'optimizer':[str(loaded)],'rng':['cpu','cuda']}
-            record=dict(rank=rank,world=8,iteration=iteration,dp_rank=rank,
-                        model_checkpoint=str(model),optimizer_checkpoint=str(optimizer),
-                        loaded_megatron={'source.py':'source-sha'},restore=restore)
-            if rank==7 and stage==1:
-                if broken=='wrong-restore-owner': restore['optimizer']=[str(loaded.with_name('layer_wise_optimizer_0.pt'))]
-                if broken=='missing-rng': restore['rng']=['cpu']
-                if broken=='wrong-source': record['loaded_megatron']['source.py']='different-sha'
-            (ranks/f'{rank}-stage{stage}.json').write_text(json.dumps(record))
-            text=''
-            if rank==7:
-                for update in ([1,2] if stage==0 else [3,4]):
-                    loss='NaN' if broken=='nan-loss' and stage==1 else '1.25'
-                    norm='inf' if broken=='inf-norm' and stage==1 else '1.2'
-                    skipped=int(broken=='skipped-update' and stage==1)
-                    nan=int(broken=='nan-update' and stage==1)
-                    text+=f'iteration {update} / 4 | lm loss: {loss} | grad norm: {norm} | number of skipped iterations: {skipped} | number of nan iterations: {nan}\n'
-            if stage and rank==0 and broken not in ('missing-banner','metric-rank-only-banner'):
-                loaded_iteration=4 if broken=='wrong-banner-iteration' else 2
-                text+=f'successfully loaded checkpoint from checkpoints at iteration {loaded_iteration}\n'
-            if stage and rank==7 and broken=='metric-rank-only-banner':
-                text+='successfully loaded checkpoint from checkpoints at iteration 2\n'
-            (ranks/f'{rank}-stage{stage}.log').write_text(text)
-    (checkpoints/'latest_checkpointed_iteration.txt').write_text('4\n')
-    if broken=='missing-rank': (ranks/'7-stage1.json').unlink()
-    def load(path, **kwargs):
-        iteration=2 if 'iter_0000002' in str(path) else 4
-        return {'iteration':iteration,'model':{},'optimizer':{},'opt_param_scheduler':{},'rng_state':{},
-                'args':SimpleNamespace(consumed_train_samples=iteration*8)}
-    torch=ModuleType('torch');torch.load=load
-    monkeypatch.setitem(sys.modules,'torch',torch)
-    monkeypatch.setenv('WORLD_SIZE','8')
-    monkeypatch.setattr(sys,'argv',['check-checkpoint.py',str(tmp_path),check_rank,'all'])
-    path=ROOT/'Alps-Images/apps/apertus-2/tests/primus/check-checkpoint.py'
-    code=path.read_text().replace('/opt/alps/apertus2-primus/source-identity.json',str(manifest))
-    if broken is None:
-        exec(compile(code,str(path),'exec'),{})
-    else:
-        with pytest.raises((AssertionError,FileNotFoundError)):
-            exec(compile(code,str(path),'exec'),{})
+    for pattern in ('sources/primus/vendor/*', 'sources/primus/configs/**/*',
+                    'sources/primus/*-pins.sh', 'patches/primus268/megatron/*'):
+        assert not any(path.is_file() for path in app.glob(pattern)), pattern
+    recipe = (app/'Containerfile.megatron.rocm').read_text()
+    assert '/opt/megatron-lm' not in recipe
+    assert 'reference.env' not in recipe
+    assert 'kda-gate.py' not in recipe
+    assert 'reference.env' not in (app/'ci.yaml').read_text()
 
 
 def test_primus_system_aql_policy_is_late_and_not_shared_network_policy():
@@ -439,7 +190,6 @@ def test_primus_inputs_follow_existing_hash_scopes(tmp_path):
     inputs += [(path, set(commands)) for path in (tmp_path/'Alps-Images/patches/openmpi').glob('*.patch')]
     app_patches = tmp_path/'Alps-Images/apps/apertus-2/patches'
     for path in (
-        'primus268/megatron/primus268-source-hashes.json',
         'primus268/uccl/0001-alps-cxi-rocm-ep.patch',
     ):
         assert (app_patches/path).is_file()
@@ -508,21 +258,3 @@ def test_attention_policy_is_release_pinned_and_adds_global_error_guard():
 def test_attention_policy_rejects_nonfinite_widespread_and_outlier_errors(metrics,message):
     with pytest.raises(AssertionError,match=message):
         attention_accuracy_policy()['validate_gradient_error'](*metrics)
-
-
-def test_primus_training_launcher_clears_only_conflicting_vendor_attention_flags(tmp_path):
-    probe=tmp_path/'probe.sh'
-    probe.write_text('test -z "${NVTE_FLASH_ATTN+x}${NVTE_FUSED_ATTN+x}${NVTE_UNFUSED_ATTN+x}"\n'
-                     'test "$NCCL_P2P_DISABLE" = 1\n')
-    tests=yaml.safe_load((ROOT/'Alps-Images/apps/apertus-2/ci.yaml').read_text())['tests']
-    for test in tests['megatron-rocm']:
-        if test['name'] not in {'train-resume', 'pipeline-resume'}:continue
-        command=test['script'][0]
-        prefix='bash /opt/tests/apertus-2/primus/with-reference-env.sh '
-        assert command.startswith(prefix)
-        command=command.removeprefix(prefix)
-        assert 'env -u NVTE_FLASH_ATTN -u NVTE_FUSED_ATTN -u NVTE_UNFUSED_ATTN bash ' in command
-        command=command.replace('/opt/tests/apertus-2/primus/train-resume.sh',str(probe))
-        env=dict(os.environ,NVTE_FLASH_ATTN='0',NVTE_FUSED_ATTN='1',NVTE_UNFUSED_ATTN='0',NCCL_P2P_DISABLE='1')
-        result=subprocess.run(['bash','-c',command],env=env,text=True,capture_output=True)
-        assert result.returncode==0,result.stdout+result.stderr

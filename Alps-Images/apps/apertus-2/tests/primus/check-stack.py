@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate source identity first, then the selected reference APIs and numerical kernels."""
+"""Check the ROCm training dependencies without a Megatron checkout."""
 import argparse
 import ctypes
 import hashlib
@@ -14,15 +14,16 @@ import tempfile
 
 
 def check_optimizer_source(root, versions):
-    """Require the expected optimizer version and source for each Primus stack."""
-    if versions['torch'].startswith('2.14.0+rocm10.1.0'):
-        version, revision = '0.4.0', '925e1bfe32b37f5e3d52afdbeb24cfaf2df85c00'
-    else:
-        assert versions['torch'].startswith('2.10.0+git94c6e04'), versions
-        version, revision = '0.3.1', '1f29ffd2acbf047f3dd3efdd8e9469d9305a8f77'
+    """Require the expected optimizer version and exact installed source."""
+    from component_pins import read_pins
+
+    repo, revision, version = read_pins(
+        root/'versions.env',
+        'EMERGING_OPTIMIZERS_REPO', 'EMERGING_OPTIMIZERS_REF', 'EMERGING_OPTIMIZERS_VERSION',
+    )
     assert versions['emerging-optimizers'] == version, versions
     receipt = (root / 'optimizer-source.txt').read_text().split()
-    assert receipt == ['https://github.com/NVIDIA-NeMo/Emerging-Optimizers.git', revision], receipt
+    assert receipt == [repo, revision], receipt
 
 
 def check_optimizer_gpu(torch):
@@ -53,46 +54,38 @@ def check_optimizer_gpu(torch):
         torch.set_float32_matmul_precision(precision)
 
 
+def check_fla_backward(root):
+    """Check the patched file that the installed FLA package will import."""
+    from component_pins import read_pins
+
+    (expected,) = read_pins(root/'versions.env', 'FLA_KDA_BWD_PATCHED_SHA256')
+    spec = importlib.util.find_spec('fla')
+    assert spec is not None and spec.submodule_search_locations
+    path = Path(next(iter(spec.submodule_search_locations))) / 'ops/kda/chunk_bwd.py'
+    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    assert actual == expected, (path, expected, actual)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--metadata-only',action='store_true')
     args=parser.parse_args()
     root=Path('/opt/alps/apertus2-primus')
-    source=Path('/opt/megatron-lm')
-    manifest=json.loads((root/'source-identity.json').read_text())
-    assert manifest['revision']=='d1277d86e0c1925f8438fd7630d86d05ab398dcd'
-    for name,sha in manifest['files'].items():
-        assert hashlib.sha256((source/name).read_bytes()).hexdigest()==sha, name
-    spec=importlib.util.find_spec('megatron.core')
-    assert Path(spec.origin).resolve().is_relative_to(source), spec.origin
     versions={name:metadata.version(name) for name in ('torch','triton','transformer-engine','amd-aiter',
         'primus-turbo','emerging-optimizers','flash-linear-attention','fla-core','causal-conv1d')}
     check_optimizer_source(root, versions)
-    assert versions['flash-linear-attention']==versions['fla-core']=='0.5.2'
-    assert versions['causal-conv1d']=='1.5.0.post8'
-    original=json.loads((root/'vendor/manifest.json').read_text())
-    expected=dict(original['files'])
-    if versions['primus-turbo']=='0.5.1.dev7':
-        expected.update(json.loads((root/'patches/primus268-source-hashes.json').read_text()))
-        patch=root/'patches/0001-turbo051-private-api-imports.patch'
-        assert manifest['applied_patches']==[dict(file=patch.name,sha256=hashlib.sha256(patch.read_bytes()).hexdigest())]
-    else:
-        assert versions['primus-turbo']=='0.2.0+3cd482d'
-        assert manifest['applied_patches']==[]
-    assert manifest['files']==expected
-    fla=Path(next(iter(importlib.util.find_spec('fla').submodule_search_locations)))
-    assert hashlib.sha256((fla/'ops/kda/gate.py').read_bytes()).hexdigest()=='b350410cc605d1b3fac082d1e8384d7e9897e3aaa36c00f3d01d8d7fd48320ae'
-    assert (root/'extensions/share_storage_ext.so').is_file()
-    assert (source/'megatron/core/datasets/libbfd_pack.so').is_file()
-    assert list((source/'megatron/core/datasets').glob('helpers_cpp*.so'))
+    wheel_pins=dict(line.split()[0].split('==',1) for line in (root/'requirements.lock').read_text().splitlines()
+                    if line.strip() and not line.lstrip().startswith('#'))
+    for name, version in wheel_pins.items():
+        assert versions[name]==version, (name, versions[name], version)
+    check_fla_backward(root)
     if args.metadata_only:
         print(json.dumps(dict(status='passed',scope='Package/source/build metadata only; no GPU acceptance.',versions=versions),indent=2))
         return
     import torch
     assert torch.cuda.is_available()
     assert torch.cuda.get_device_properties(0).gcnArchName.startswith('gfx942')
-    if versions['emerging-optimizers'] == '0.4.0':
-        check_optimizer_gpu(torch)
+    check_optimizer_gpu(torch)
     assert os.environ['DEBUG_CLR_AQL_DEV_QUEUE']=='0'
     assert os.environ['NCCL_P2P_DISABLE']=='1'
     assert os.environ['NCCL_NET']=='AWS Libfabric'
@@ -105,60 +98,13 @@ def main():
     loaded_rccl={line.split()[-1] for line in Path('/proc/self/maps').read_text().splitlines()
                  if '/librccl.so' in line}
     assert loaded_rccl and all('/opt/alps/rocm/rccl/' in file for file in loaded_rccl),loaded_rccl
-    for name in ('BEVERIN_TURBO_GG','BEVERIN_T6_EP','BEVERIN_T6_FP8','BEVERIN_T6_FUSED',
-                 'BEVERIN_AITER_ATTN','BEVERIN_K7_BATCH','BEVERIN_NS_WS'):
-        assert os.environ.get(name)=='1', name
-    import megatron.core
-    assert Path(megatron.core.__file__).resolve().is_relative_to(source)
-    from megatron.core.transformer.moe import beverin_turbo
-    # Fails explicitly if a new vendor Turbo no longer supports the reference's private API.
-    backend,*operations=beverin_turbo._ops()
-    assert all(callable(operation) for operation in operations)
-    from megatron.core.transformer.moe import beverin_gg, beverin_vk
-    assert callable(beverin_gg.grouped_gemm_ptr) and callable(beverin_vk.vk_accum)
-    # Exercise actual pointer-table fwd/dgrad and fused FP32 main-grad accumulation.
-    torch.manual_seed(123)
-    expert=torch.nn.Module()
-    expert.num_gemms=2
-    expert.fuse_wgrad_accumulation=True
-    weights=[]
-    for index in range(2):
-        weight=torch.nn.Parameter(torch.randn(256,128,device='cuda',dtype=torch.bfloat16)/8)
-        weight.main_grad=torch.zeros_like(weight,dtype=torch.float32)
-        setattr(expert,f'weight{index}',weight)
-        weights.append(weight)
-    x=(torch.randn(128,128,device='cuda',dtype=torch.bfloat16)/8).requires_grad_()
-    lengths=torch.tensor([64,64],device='cuda',dtype=torch.int64)
-    assert beverin_turbo.PTR and beverin_turbo.FUSED_WGRAD
-    assert beverin_turbo._ptr_offsets(weights) is not None
-    result=beverin_turbo.expert_linear(expert,x,lengths)
-    expected=torch.cat([part.float()@weight.float().T for part,weight in zip(x.split(64),weights)])
-    torch.testing.assert_close(result.float(),expected,rtol=0.03,atol=0.03)
-    gradient=torch.randn_like(result)/8
-    result.backward(gradient)
-    from megatron.core.transformer.moe import beverin_o1
-    beverin_o1.join()
-    torch.cuda.synchronize()
-    expected_dx=torch.cat([part.float()@weight.float() for part,weight in zip(gradient.split(64),weights)])
-    torch.testing.assert_close(x.grad.float(),expected_dx,rtol=0.03,atol=0.03)
-    for weight,dy,part in zip(weights,gradient.split(64),x.split(64)):
-        torch.testing.assert_close(weight.main_grad,dy.float().T@part.float(),rtol=0.03,atol=0.03)
-        assert weight.grad_added_to_main_grad
     from aiter import flash_attn_func
     assert callable(flash_attn_func)
-    spec=importlib.util.spec_from_file_location('share_storage_ext',root/'extensions/share_storage_ext.so')
-    extension=importlib.util.module_from_spec(spec);spec.loader.exec_module(extension)
-    original=torch.arange(16,dtype=torch.float32)
-    shared=torch.empty_like(original)
-    extension.share_storage(shared,original)
-    assert shared.data_ptr()==original.data_ptr()
-    del original
-    torch.testing.assert_close(shared,torch.arange(16,dtype=torch.float32))
     torch.manual_seed(123)
     q=torch.randn(1,128,2,128,device='cuda',dtype=torch.bfloat16,requires_grad=True)
     k=torch.randn_like(q,requires_grad=True);v=torch.randn_like(q,requires_grad=True)
     actual=flash_attn_func(q,k,v,dropout_p=0.0,causal=True,deterministic=False,
-        return_lse=True,how_v3_bf16_cvt=int(os.environ.get('BEVERIN_AITER_ATTN_CVT','1')))
+        return_lse=True,how_v3_bf16_cvt=1)
     actual=actual[0] if isinstance(actual,(tuple,list)) else actual
     qr,kr,vr=[t.detach().float().cpu().requires_grad_() for t in (q,k,v)]
     expected=torch.nn.functional.scaled_dot_product_attention(qr.transpose(1,2),kr.transpose(1,2),
@@ -209,14 +155,13 @@ def main():
     print(json.dumps(dict(status='passed',versions=versions,gpu=torch.cuda.get_device_name(),
         compute_units=torch.cuda.get_device_properties(0).multi_processor_count,
         attention_accuracy=attention_accuracy,
-        scope='Source/adapter identity, 26.8 Newton–Schulz, reference Turbo pointer GEMM fwd/dgrad/fused wgrad, CPU storage lifetime and AITER attention forward/backward; not training/restart acceptance.'),indent=2))
+        scope='ROCm dependency metadata, RCCL linkage, Newton–Schulz and AITER attention forward/backward; not training/restart acceptance.'),indent=2))
 
 
 if __name__=='__main__':
-    # The26.8 image exports its immutable seed for the external runner. Keep this
-    # standalone reference smoke safe too, without mutating that shared seed.
+    # The image seed is shared and immutable; let the smoke compile in a private copy.
     if '--metadata-only' not in sys.argv and os.environ.get('AITER_JIT_DIR')=='/opt/aiter-jit':
-        with tempfile.TemporaryDirectory(prefix='apertus2-reference-aiter-') as private:
+        with tempfile.TemporaryDirectory(prefix='apertus2-aiter-smoke-') as private:
             seed=Path('/opt/aiter-jit')
             for module in seed.glob('*.so'):
                 if module.is_file() and not module.is_symlink():

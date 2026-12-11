@@ -1,7 +1,7 @@
-# Native training UCCL patch disposition
+# Native training UCCL patch history
 
 Primus 26.8 uses `fdfd78fc3fc94600e11f992a6e189fd589bc4849`, the same upstream revision as the full CUDA Megatron image.
-Its [`patches/primus268/uccl/`](../../primus268/uccl/) patch set keeps the minimal HIP/CXI corrections and the Torch-owned communication stream; upstream [#1168](https://github.com/uccl-project/uccl/pull/1168) replaces the local RDMA scratch-ownership hunk.
+Its [`patches/primus268/uccl/`](patches/primus268/uccl/) patch set keeps the minimal HIP/CXI corrections and the Torch-owned communication stream; upstream [#1168](https://github.com/uccl-project/uccl/pull/1168) replaces the local RDMA scratch-ownership hunk.
 The historical audit below describes the `52d4184` generation used by the retired non-Primus ROCm image.
 
 The audited pin was `52d4184c89deb5631be6dac6a9b1c40896c9e26e`, verified as upstream HEAD during preparation.

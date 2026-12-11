@@ -1,8 +1,8 @@
 # Apertus2 Megatron-LM
 
 Three independent targets provide Apertus2 Megatron software for Alps.
-The CUDA targets expect an external Megatron-LM checkout; the ROCm target includes a pinned reference checkout.
-Data and checkpoints remain external.
+All targets expect an external Megatron-LM checkout.
+Data, checkpoints, and workload-specific tuning tables remain external.
 
 | Target | Containerfile | Base | Purpose |
 | --- | --- | --- | --- |
@@ -31,14 +31,15 @@ The previous ROCm 10.0 recipe, the versioned `megatron-primus268-rocm` app selec
 Previously published images remain unchanged and may be selected by digest.
 The new recipe does not establish numerical equivalence or checkpoint compatibility with the retired ROCm image.
 
-The app installs a [checksum-verified Megatron reference snapshot](sources/primus/vendor/manifest.json), its version-gated Turbo API adapter, a pinned optimizer, and FLA 0.5.2 with the reference KDA gate.
-Reference compute settings are opt-in through `/opt/alps/apertus2-primus/reference.env`; external Megatron runs keep their own workload settings.
+The app installs Emerging Optimizers and FLA 0.5.2 with the Chonk KDA backward tensor-release patch.
+The launcher supplies Megatron source, builds any source-local extensions, and selects tuning and any workload-specific overlays.
 Native UCCL EP and the AITER core seed are built without replacing vendor Torch, Transformer Engine, or AITER.
 Copy the read-only seed at `/opt/aiter-jit` into a writable private `AITER_JIT_DIR` before importing AITER; the seed does not include all attention kernels.
 See the [Primus provenance and validation guide](sources/primus/README.md) for installation contracts, kernel evidence, and acceptance gates.
 
-CI checks the stack on one GPU, exercises UCCL dispatch, combine, and buffer lifetime on two nodes, and runs save/resume on two nodes (EP8/PP1) and four nodes (EP4/PP2).
+CI checks the stack on one GPU and exercises UCCL dispatch, combine, and buffer lifetime on two nodes.
 Build validation also checks the native UCCL linkage, AITER seed metadata, and vendor compute fingerprints.
+Training and checkpoint/resume must be validated separately with the intended external Megatron source and workload.
 Use the image by digest or a shared SquashFS in CSCS EDF launches, with `entrypoint = true`, `PMIX_MCA_psec = "native"`, and both host CXI and AWS OFI injection disabled.
 For Python-direct EDF commands, source `/opt/alps/env/source-alps-env.sh` in a Bash bootstrap before executing Python.
 Keep JIT caches and compiler scratch on verified writable, executable node-local storage.
@@ -313,7 +314,7 @@ python3 /opt/tests/apertus-2/megatron/check-stack.py
 These tests do not cover training convergence, every kernel or an end-to-end Megatron training run.
 Python dependency resolution alone does not establish CUDA or binary compatibility.
 
-## Reference stack comparison
+## Historical stack comparison
 
-[`STACK-DIFFERENCES.md`](STACK-DIFFERENCES.md) records the pinned Imanol/native comparison, including directly inspected reference package identities, exact source/argument deltas, selected versus merely available optimization paths, and candidate-validation limits.
+[`STACK-DIFFERENCES.md`](STACK-DIFFERENCES.md) records the historical Mid-4B stack comparison; it does not describe the current image.
 The underlying machine-readable evidence and current Primus SquashFS checksum are retained in the benchmark project’s `experiments/apertus2/reference/stack-comparison-2026-11-03/`.

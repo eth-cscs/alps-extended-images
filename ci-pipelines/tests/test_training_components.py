@@ -1,8 +1,10 @@
 """CPU contracts for the combined Primus26.8 UCCL/AITER candidate; not GPU correctness."""
 
 import ast
+import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -178,7 +180,8 @@ def test_primus268_installs_ownership_patch_before_build_and_checks_the_result()
     recipe = (APP / 'Containerfile.megatron.rocm').read_text()
     build = recipe.index('RUN bash /opt/alps/apertus2-primus/install-components.sh uccl')
     assert recipe.index('patches/primus268/uccl/ /opt/alps/apertus2-rocm/patches/uccl/') < build
-    assert recipe.index('sources/primus/uccl-268-pins.sh /opt/alps/apertus2-rocm/versions.env') < build
+    assert recipe.index('sources/primus/versions.env /opt/alps/apertus2-primus/versions.env') < build
+    assert 'source /opt/alps/apertus2-primus/versions.env' in (APP/'sources/rocm/install-uccl.sh').read_text()
     assert '0002-preserve-torch-resource-ownership.patch' not in recipe
     patch = (APP / 'patches/primus268/uccl/0002-preserve-torch-stream-ownership.patch').read_text()
     assert '+            comm_stream_ptr=int(self._comm_stream.cuda_stream),' in patch
@@ -193,31 +196,33 @@ def test_rocm_pins_match_full_cuda():
     bash(
         f'set -euo pipefail; source "{pins}/megatron/versions.env"; '
         'cuda_uccl="$UCCL_REPO $UCCL_REF"; cuda_optimizer="$EMERGING_OPTIMIZERS_REPO $EMERGING_OPTIMIZERS_REF"; '
-        f'source "{pins}/primus/uccl-268-pins.sh"; [[ "$UCCL_REPO $UCCL_REF" == "$cuda_uccl" ]]; '
-        f'source "{pins}/primus/versions.env"; '
-        f'source "{pins}/primus/optimizer-268-pins.sh"; '
+        'unset UCCL_REPO UCCL_REF EMERGING_OPTIMIZERS_REPO EMERGING_OPTIMIZERS_REF; '
+        f'source "{pins}/primus/versions.env"; [[ "$UCCL_REPO $UCCL_REF" == "$cuda_uccl" ]]; '
         '[[ "$EMERGING_OPTIMIZERS_REPO $EMERGING_OPTIMIZERS_REF" == "$cuda_optimizer" ]]'
     )
     recipe = (APP / 'Containerfile.megatron.rocm').read_text()
-    assert recipe.index('sources/primus/optimizer-268-pins.sh') < recipe.index('install.sh dependencies-268')
+    assert recipe.index('sources/primus/versions.env') < recipe.index('RUN bash /opt/alps/apertus2-primus/install.sh')
 
 
-@pytest.mark.parametrize(('torch_version', 'optimizer_version', 'revision'), [
-    ('2.10.0+git94c6e04', '0.3.1', '1f29ffd2acbf047f3dd3efdd8e9469d9305a8f77'),
-    ('2.14.0+rocm10.1.0', '0.4.0', '925e1bfe32b37f5e3d52afdbeb24cfaf2df85c00'),
-])
-def test_primus_optimizer_gate_requires_expected_version_and_receipt(tmp_path, torch_version, optimizer_version, revision):
-    spec = importlib.util.spec_from_file_location('check_primus_stack', APP / 'tests/primus/check-stack.py')
+def test_primus_optimizer_gate_requires_expected_version_and_receipt(tmp_path, monkeypatch):
+    test_dir = APP/'tests/primus'
+    monkeypatch.syspath_prepend(str(test_dir))
+    spec = importlib.util.spec_from_file_location('check_primus_stack', test_dir/'check-stack.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    versions = {'torch': torch_version, 'emerging-optimizers': optimizer_version}
+    shutil.copyfile(APP/'sources/primus/versions.env', tmp_path/'versions.env')
+    versions = {'emerging-optimizers': '0.4.0'}
     repo = 'https://github.com/NVIDIA-NeMo/Emerging-Optimizers.git'
+    revision = '925e1bfe32b37f5e3d52afdbeb24cfaf2df85c00'
     receipt = tmp_path / 'optimizer-source.txt'
     receipt.write_text(f'{repo} {revision}\n')
     module.check_optimizer_source(tmp_path, versions)
     with pytest.raises(AssertionError):
         module.check_optimizer_source(tmp_path, {**versions, 'emerging-optimizers': '0.2.0'})
     receipt.write_text(f'{repo} {"0" * 40}\n')
+    with pytest.raises(AssertionError):
+        module.check_optimizer_source(tmp_path, versions)
+    receipt.write_text(f'https://example.invalid/optimizer.git {revision}\n')
     with pytest.raises(AssertionError):
         module.check_optimizer_source(tmp_path, versions)
 
@@ -230,6 +235,47 @@ def test_unsharded_optimizer_smoke_explicitly_supplies_required_tp_group():
     assert len(calls) == 1
     group = next(keyword.value for keyword in calls[0].keywords if keyword.arg == 'tp_group')
     assert isinstance(group, ast.Constant) and group.value is None
+
+
+@pytest.mark.parametrize('failure', [None, 'unlisted', 'input', 'output'])
+def test_fla_patch_checks_wheel_member_and_both_hashes(tmp_path, failure):
+    script = tmp_path/'apply-fla-patch.sh'
+    shutil.copyfile(APP/'sources/primus'/script.name, script)
+    site = tmp_path/'site-packages'
+    member = 'fla/ops/kda/chunk_bwd.py'
+    source = site/member
+    source.parent.mkdir(parents=True)
+    stock, patched = b'value = 1\n', b'value = 2\n'
+    source.write_bytes(stock)
+    dist = site/'fla_core-0.5.2.dist-info'
+    dist.mkdir()
+    (dist/'METADATA').write_text('Name: fla-core\nVersion: 0.5.2\n')
+    (dist/'RECORD').write_text('fla/__init__.py,,\n' if failure == 'unlisted' else f'{member},,\n')
+    patch = tmp_path/'patches/fla/0001-release-kda-backward-tensors-earlier.patch'
+    patch.parent.mkdir(parents=True)
+    patch.write_text(f'--- a/{member}\n+++ b/{member}\n@@ -1 +1 @@\n-value = 1\n+value = 2\n')
+    bad_hash = '0'*64
+    base_hash = bad_hash if failure == 'input' else hashlib.sha256(stock).hexdigest()
+    patched_hash = bad_hash if failure == 'output' else hashlib.sha256(patched).hexdigest()
+    (tmp_path/'versions.env').write_text(
+        f'FLA_KDA_BWD_BASE_SHA256={base_hash}\nFLA_KDA_BWD_PATCHED_SHA256={patched_hash}\n'
+    )
+    bin_dir = tmp_path/'bin'
+    bin_dir.mkdir()
+    (bin_dir/'python3').symlink_to(sys.executable)
+    env = dict(os.environ, PATH=f'{bin_dir}:{os.environ["PATH"]}', PYTHONPATH=str(site))
+    result = subprocess.run(['bash', str(script)], env=env, text=True, capture_output=True)
+    if failure:
+        assert result.returncode != 0
+        if failure == 'unlisted':
+            assert 'fla-core does not provide' in result.stderr
+        else:
+            assert 'FAILED' in result.stdout
+        if failure != 'output':
+            assert source.read_bytes() == stock
+    else:
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert source.read_bytes() == patched
 
 
 def component_module():
@@ -305,12 +351,15 @@ def test_preloaded_library_import_and_fresh_ldd_have_distinct_search_scopes(tmp_
 
 
 @pytest.mark.parametrize('relative', ['patches/primus268/uccl/0002-preserve-torch-stream-ownership.patch',
-                                      'sources/primus/uccl-268-pins.sh',
-                                      'sources/primus/optimizer-268-pins.sh',
+                                      'patches/primus268/fla/0001-release-kda-backward-tensors-earlier.patch',
+                                      'sources/primus/versions.env',
+                                      'sources/primus/requirements.lock',
+                                      'sources/primus/apply-fla-patch.sh',
                                       'sources/primus/seed-aiter.py',
                                       'sources/primus/install-components.sh',
                                       'sources/rocm/install-uccl.sh',
-                                      'tests/primus/check-components.py'])
+                                      'tests/primus/check-components.py',
+                                      'tests/primus/component_pins.py'])
 def test_combined_component_inputs_invalidate_app_not_base(tmp_path, relative):
     for name in ('Alps-Images', 'ci-pipelines'):
         shutil.copytree(ROOT / name, tmp_path / name, ignore=shutil.ignore_patterns('__pycache__'))

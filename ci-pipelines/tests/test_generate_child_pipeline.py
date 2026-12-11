@@ -802,6 +802,10 @@ def test_primus_app_waits_for_all_base_validations(monkeypatch, gen):
                                          f'test-base-primus-rocm-{version.replace(".","-")}-rccl',
                                          f'test-base-primus-rocm-{version.replace(".","-")}-mpi']
     assert child.data[f'build-{prefix}']['variables']['BASE_IMAGE'] == base['CANON_IMAGE_REF']
+    gates = [f'test-{prefix}-{name}' for name in ('stack-smoke', 'uccl-internode')]
+    app_mark = f'mark-{prefix}-tested'
+    assert child.data[app_mark]['needs'] == gates
+    assert child.data[f'publish-{prefix}']['needs'] == [app_mark]
     for test in tests:
         assert child.data[f'test-{prefix}-{test["name"]}']['image'] == app['CANON_IMAGE_REF']
 
