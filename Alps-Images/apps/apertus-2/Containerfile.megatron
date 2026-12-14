@@ -74,7 +74,7 @@ RUN : "${OCI_SOURCE}" "${OCI_REVISION}" "${OCI_CREATED}" \
 
 # Enable the driver-dependent preload only after the last build-time RUN.
 ENV PYTHONNOUSERSITE=1 \
-    LD_PRELOAD="/usr/local/lib/python3.12/dist-packages/torch_memory_saver_hook_mode_preload_cu13.abi3.so:${LD_PRELOAD}"
+    LD_PRELOAD="/usr/local/lib/python3.12/dist-packages/torch_memory_saver_hook_mode_preload_cu13.abi3.so${LD_PRELOAD:+:$LD_PRELOAD}"
 
 LABEL org.opencontainers.image.source="${OCI_SOURCE}" \
       org.opencontainers.image.revision="${OCI_REVISION}" \

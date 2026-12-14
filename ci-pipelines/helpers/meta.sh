@@ -691,6 +691,7 @@ EOF
 # Usage: app_refs APP_NAME APP_VARIANT
 # Returns a space-separated record:
 #   BASE_IMAGE_REF DOCKERFILE CANON_REF STABLE_REF FAMILY
+# BASE_IMAGE_REF is the selected base's canonical image ref, not its profile selector.
 # FAMILY is the selected base's accelerator family: cuda (NGC) or rocm.
 app_refs() {
   local app_name="${1:?name required}"       # e.g. vllm
