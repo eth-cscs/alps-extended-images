@@ -161,6 +161,15 @@ RUN set -eux; \
     # Override only torch with the captured base version, never a PyPI wheel.
     uv pip install --system --no-cache -c /opt/alps/base-pins.txt -c /tmp/vllm-build-constraints.txt \
       --overrides /opt/alps/torch-override.txt -r requirements/cuda-alps.txt; \
+    # CMake found nvcc 13.5 but no CUDA headers or cudart, likely from CUDA pip wheels that Torch's
+    # FindCUDA picked up in place of the toolkit (the fork's requirements pull several).
+    # Pin CMake to the image's toolkit, and show what it can see.
+    export CUDA_HOME=/usr/local/cuda CUDA_PATH=/usr/local/cuda CUDA_TOOLKIT_ROOT=/usr/local/cuda \
+      CMAKE_ARGS="-DCUDA_TOOLKIT_ROOT_DIR=/usr/local/cuda"; \
+    type -a nvcc || true; \
+    /usr/local/cuda/bin/nvcc --version | tail -2; \
+    ls -l /usr/local/cuda/include/cuda_runtime.h /usr/local/cuda/lib64/libcudart.so* || true; \
+    uv pip list --system 2>/dev/null | grep -iE '^(cuda-|nvidia-cuda-)' || true; \
     mkdir -p /opt/artifacts/vllm; \
     uv build --wheel --no-build-isolation --no-cache --python python3 --out-dir /opt/artifacts/vllm .; \
     cp -a requirements /opt/artifacts/vllm/
