@@ -16,7 +16,6 @@ RUN bash /opt/alps/apertus2-primus/install.sh
 # Independent component layers; never rebuild vendor TE/Torch/AITER.
 COPY Alps-Images/apps/apertus-2/sources/rocm/install-uccl.sh /opt/alps/apertus2-rocm/install-uccl.sh
 COPY Alps-Images/apps/apertus-2/patches/primus268/uccl/ /opt/alps/apertus2-rocm/patches/uccl/
-COPY Alps-Images/apps/apertus-2/sources/primus/uccl-requirements.lock /opt/alps/apertus2-primus/uccl-requirements.lock
 COPY Alps-Images/apps/apertus-2/sources/primus/install-components.sh /opt/alps/apertus2-primus/install-components.sh
 RUN bash /opt/alps/apertus2-primus/install-components.sh uccl
 COPY Alps-Images/apps/apertus-2/sources/primus/seed-aiter.py /opt/alps/apertus2-primus/seed-aiter.py

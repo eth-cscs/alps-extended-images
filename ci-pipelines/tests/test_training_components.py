@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -94,8 +95,8 @@ def test_combined_candidate_does_not_replace_vendor_packages_or_network_policy()
     assert 'seed-aiter.py' in recipe and 'check-primus-compute.py --compare' in recipe
     assert 'NCCL_P2P_DISABLE' not in recipe and 'UCCL_EP_TRANSPORT=' not in recipe
     assert 'FROM ${BASE_IMAGE}' in recipe
-    installer = (APP / 'sources/primus/install-components.sh').read_text()
-    assert '--no-deps' in installer and 'PIP_CONSTRAINT=' in installer
+    installer = (APP / 'sources/rocm/install-uccl.sh').read_text()
+    assert '--no-deps' in installer and 'PIP_CONSTRAINT' in installer
     seed = (APP / 'sources/primus/seed-aiter.py').read_text()
     assert 'pip_install' not in seed and 'exist_ok=False' in seed
     patch = (APP / 'patches/primus268/uccl/0001-alps-cxi-rocm-ep.patch').read_text()
@@ -121,7 +122,7 @@ def test_uccl_component_installs_pkg_config_and_purges_only_added_packages(tmp_p
 apt_get() {{
     if [[ "$1" = install && " $* " = *" pkg-config "* ]]; then touch "{ready}"; fi
 }}
-pip_install() {{ :; }}
+pip_install() {{ echo 'Unexpected extra Python dependency install' >&2; return 97; }}
 dpkg-query() {{
     if [[ "${{@: -1}}" = pkg-config && ! -e "{ready}" ]]; then return 1; fi
     printf 'ii'
@@ -202,6 +203,32 @@ def test_rocm_pins_match_full_cuda():
     )
     recipe = (APP / 'Containerfile.megatron.rocm').read_text()
     assert recipe.index('sources/primus/versions.env') < recipe.index('RUN bash /opt/alps/apertus2-primus/install.sh')
+
+
+def test_rocm_wheel_lock_covers_fla_and_uccl(monkeypatch):
+    source = APP/'sources/primus'
+    lock = source/'requirements.lock'
+    entries = [
+        re.fullmatch(r'([a-z0-9-]+)==(\S+) --hash=sha256:[0-9a-f]{64}', line)
+        for line in lock.read_text().splitlines()
+        if line and not line.startswith('#')
+    ]
+    assert all(entries)
+    versions = dict(entry.groups() for entry in entries)
+    assert len(versions) == len(entries) == 5
+    assert set(versions) == {'flash-linear-attention', 'fla-core', 'intervaltree', 'nanobind', 'sortedcontainers'}
+
+    installer = (source/'install.sh').read_text()
+    assert '--no-deps --force-reinstall --require-hashes --only-binary=:all:' in installer
+    assert installer.count('-r "$root/requirements.lock"') == 1
+    spec = importlib.util.spec_from_file_location('check_primus_stack', APP/'tests/primus/check-stack.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(module.metadata, 'version', versions.__getitem__)
+    assert module.check_locked_wheels(lock) == versions
+    versions['nanobind'] = '0.0.0'
+    with pytest.raises(AssertionError, match='nanobind'):
+        module.check_locked_wheels(lock)
 
 
 def test_primus_optimizer_gate_requires_expected_version_and_receipt(tmp_path, monkeypatch):
@@ -355,7 +382,6 @@ def test_preloaded_library_import_and_fresh_ldd_have_distinct_search_scopes(tmp_
                                       'sources/primus/versions.env',
                                       'sources/primus/install.sh',
                                       'sources/primus/requirements.lock',
-                                      'sources/primus/uccl-requirements.lock',
                                       'sources/primus/apply-fla-patch.sh',
                                       'sources/primus/seed-aiter.py',
                                       'sources/primus/install-components.sh',

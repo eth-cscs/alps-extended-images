@@ -66,18 +66,28 @@ def check_fla_backward(root):
     assert actual == expected, (path, expected, actual)
 
 
+def check_locked_wheels(lock):
+    """Return the installed versions after checking all pins in the ROCm wheel lock."""
+    versions = {}
+    for line in lock.read_text().splitlines():
+        if not line.strip() or line.lstrip().startswith('#'):
+            continue
+        name, expected = line.split()[0].split('==', 1)
+        actual = metadata.version(name)
+        assert actual == expected, (name, expected, actual)
+        versions[name] = actual
+    return versions
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--metadata-only',action='store_true')
     args=parser.parse_args()
     root=Path('/opt/alps/apertus2-primus')
     versions={name:metadata.version(name) for name in ('torch','triton','transformer-engine','amd-aiter',
-        'primus-turbo','emerging-optimizers','flash-linear-attention','fla-core','causal-conv1d')}
+        'primus-turbo','emerging-optimizers','causal-conv1d')}
     check_optimizer_source(root, versions)
-    wheel_pins=dict(line.split()[0].split('==',1) for line in (root/'requirements.lock').read_text().splitlines()
-                    if line.strip() and not line.lstrip().startswith('#'))
-    for name, version in wheel_pins.items():
-        assert versions[name]==version, (name, versions[name], version)
+    versions.update(check_locked_wheels(root/'requirements.lock'))
     check_fla_backward(root)
     if args.metadata_only:
         print(json.dumps(dict(status='passed',scope='Package/source/build metadata only; no GPU acceptance.',versions=versions),indent=2))

@@ -26,7 +26,6 @@ case "${1:?component required}" in
             fi
         done
         apt_get install -y --no-install-recommends "${build_packages[@]}"
-        pip_install python3 --no-cache-dir --no-deps -r "$root/uccl-requirements.lock"
         bash /opt/alps/apertus2-rocm/install-uccl.sh
         purge_apt_build_deps_exact "${added_packages[@]}"
         rm -rf /var/lib/apt/lists/*

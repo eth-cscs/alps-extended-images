@@ -7,8 +7,9 @@ The base defaults to `NCCL_P2P_DISABLE=1`; workload launchers can override it.
 ## Build inputs
 
 - [`versions.env`](versions.env) pins the UCCL and Emerging Optimizers sources and the before/after hashes of the patched FLA backward file.
-- [`requirements.lock`](requirements.lock) pins the input FLA and `fla-core` wheels by hash.
-- [`uccl-requirements.lock`](uccl-requirements.lock) lists the Python dependencies needed by the native UCCL build.
+- [`requirements.lock`](requirements.lock) pins the FLA wheels and the native UCCL build's Python dependencies by version and SHA-256.
+
+The locked wheels are installed together before the native builds, without resolving dependencies or replacing the vendor compute packages.
 
 Only UCCL EP and the DeepEP wrapper are built; the serving and P2P libraries are not.
 The [UCCL patch history](../../UCCL-PATCH-HISTORY.md) explains the two active HIP/CXI and Torch-owned stream patches.

@@ -19,7 +19,8 @@ packages = json.loads(Path('/opt/alps/primus-compute-before.json').read_text())[
 pins = [f'{name}=={version}' for name, version in sorted(packages.items())]
 Path('/opt/alps/apertus2-primus/base-pins.txt').write_text('\n'.join(pins) + '\n')
 PYTHON
-pip_install python3 --no-cache-dir --no-deps --force-reinstall --require-hashes -r "$root/requirements.lock"
+pip_install python3 --no-cache-dir --no-deps --force-reinstall --require-hashes --only-binary=:all: \
+    -r "$root/requirements.lock"
 
 optimizer_sources=/tmp/apertus2-emerging-optimizers
 mkdir -- "$optimizer_sources"
