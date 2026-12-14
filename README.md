@@ -201,6 +201,20 @@ Valid unselected target settings do not invalidate the selected image's content 
 App tests declared with `kind: cuda-vetnode` always use the fixed CUDA runner and accept only `name` and `kind`; they cannot set `runner` or run on ROCm bases.
 Custom app tests may still select a `runner`, defaulting to the selected base's family.
 
+### Dependency updates
+
+Native GitHub Dependabot uses [`.github/dependabot.yml`](.github/dependabot.yml); no separate workflow or credentials are required.
+- GitHub Actions receive weekly version-update pull requests, with minor and patch updates grouped and major upgrades kept separate.
+- Python requirements are discovered recursively throughout the repository and receive individual security-fix pull requests; routine Python version updates are disabled.
+
+In GitHub's repository settings, enable **Dependency graph**, **Dependabot alerts**, and **Dependabot security updates**, and disable **Grouped security updates**.
+The configuration file does not change these repository settings.
+New apps with supported Python manifests need no additional configuration.
+See [GitHub's security-update documentation](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/configure-security-updates#grouping-dependabot-security-updates-into-a-single-pull-request) for the interaction between repository settings and YAML rules.
+
+Dependabot does not scan built images or update software pins in shell installers, profile files, or inline Containerfile install commands.
+Updates require review and the existing CI checks; this configuration does not enable automatic merging.
+
 ### PR reviews
 
 - PR reviews use the shared [CSCS reviewer](https://github.com/eth-cscs/cscs-oc-review), called by [`.github/workflows/cscs-review.yml`](.github/workflows/cscs-review.yml).
