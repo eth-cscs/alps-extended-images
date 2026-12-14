@@ -205,9 +205,11 @@ Custom app tests may still select a `runner`, defaulting to the selected base's 
 
 Native GitHub Dependabot uses [`.github/dependabot.yml`](.github/dependabot.yml); no separate workflow or credentials are required.
 - GitHub Actions receive weekly version-update pull requests, with minor and patch updates grouped and major upgrades kept separate.
-- Configured Python apps receive separate security-update groups, with recursive manifest discovery inside each app; routine Python version updates are disabled.
+- Python requirements are discovered recursively throughout the repository and receive individual security-fix pull requests; routine Python version updates are disabled.
 
-Add a Python update entry when a new app needs its own separate security-update group.
+In GitHub's repository settings, enable **Dependency graph**, **Dependabot alerts**, and **Dependabot security updates**, and disable **Grouped security updates**.
+The configuration file does not change these repository settings.
+New apps with supported Python manifests need no additional configuration.
 See [GitHub's security-update documentation](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/configure-security-updates#grouping-dependabot-security-updates-into-a-single-pull-request) for the interaction between repository settings and YAML rules.
 
 Dependabot does not scan built images or update software pins in shell installers, profile files, or inline Containerfile install commands.

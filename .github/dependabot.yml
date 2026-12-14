@@ -12,29 +12,11 @@ updates:
           - minor
           - patch
 
-  # Separate entries keep each app's build and test security fixes together.
-  # Recursive globs cover future manifests within each app; add an entry for new apps.
+  # Discover current and future Python manifests throughout the repository.
   # A zero PR limit disables routine version updates, not security updates.
   - package-ecosystem: pip
     directories:
-      - "/Alps-Images/apps/nemo-rl/**/*"
+      - "**/*"
     schedule:
       interval: weekly
     open-pull-requests-limit: 0
-    groups:
-      nemo-rl-security:
-        applies-to: security-updates
-        patterns:
-          - "*"
-
-  - package-ecosystem: pip
-    directories:
-      - "/Alps-Images/apps/sfttrainer/**/*"
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 0
-    groups:
-      sfttrainer-security:
-        applies-to: security-updates
-        patterns:
-          - "*"
