@@ -17,6 +17,12 @@ include:
 # - mark-app-tested: retag tested apps to validation-marker refs
 # - publish: promote only validated images to stable/JFrog/GHCR refs
 
+# GitLab merges this partition override with the imported Clariden runner.
+# Its executor, cluster selection and other inherited settings stay unchanged.
+.container-runner-clariden-gh200:
+  variables:
+    SLURM_PARTITION: "validation"
+
 # CSCS recipes provide a GH200 builder template, but not an equivalent MI300
 # builder.
 .container-builder-cscs-mi300:

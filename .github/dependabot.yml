@@ -1,0 +1,22 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    groups:
+      # Keep major action upgrades separate for review.
+      actions-minor-patch:
+        update-types:
+          - minor
+          - patch
+
+  # Discover current and future Python manifests throughout the repository.
+  # A zero PR limit disables routine version updates, not security updates.
+  - package-ecosystem: pip
+    directories:
+      - "**/*"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
