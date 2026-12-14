@@ -9,8 +9,8 @@ import sys
 import pytest
 
 
-ROOT = Path(__file__).resolve().parents[2]
-APP = ROOT / "Alps-Images/apps/vllm"
+APP = Path(__file__).resolve().parents[1]
+ROOT = APP.parents[2]
 
 
 def run(*args, cwd=None):

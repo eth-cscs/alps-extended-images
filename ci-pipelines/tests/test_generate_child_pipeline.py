@@ -779,35 +779,34 @@ def test_schema_current_repo_metadata_is_valid(gen, monkeypatch):
         gen.validate_app_ci(path, variants, gen.load_yaml(path), families)
 
 
-def test_primus_app_waits_for_all_base_validations(monkeypatch, gen):
-    version = '26.8'
-    for key, value in {
-        'IMAGE_PREFIX': 'registry/alps', 'GHCR_IMAGE_PREFIX': 'ghcr/alps',
-        'ALPS_REV': 'alps7-dev', 'CI_COMMIT_SHORT_SHA': 'abc123',
-        'CSCS_CI_ORIG_CLONE_URL': 'https://example.invalid/repo.git',
-    }.items():
-        monkeypatch.setenv(key, value)
-    fake_registry(monkeypatch, gen, {})
-    base = gen.base_env('rocm', 'primus', version)
-    app = gen.app_env('apertus-2', 'megatron-rocm')
-    assert app['BASE_IMAGE'] == base['CANON_IMAGE_REF']
+@pytest.mark.parametrize("base_exists", [False, True])
+def test_app_waits_for_all_base_and_app_gates(monkeypatch, gen, base_exists):
+    base = base_image(FAMILY="rocm", NAME="fixture", VARIANT="1")
+    app = app_image(FAMILY="rocm", NAME="sample", VARIANT="training-rocm", BASE_IMAGE=base["CANON_IMAGE_REF"])
+    fake_registry(monkeypatch, gen, {base["CANON_IMAGE_REF"]: "sha256:existing"} if base_exists else {})
     child = gen.Child()
-    base_tests = gen.load_yaml(ROOT/'Alps-Images/ROCm/ci.yaml')['tests']
-    mark = gen.add_base(child, base, base_tests, valid=False)
-    tests = gen.load_yaml(ROOT/'Alps-Images/apps/apertus-2/ci.yaml')['tests'][app['VARIANT']]
-    gen.add_app(child, app, tests, {base['CANON_IMAGE_REF']:mark}, {base['CANON_IMAGE_REF']:False})
-    prefix = 'app-apertus-2-megatron-rocm'
-    assert child.data[f'build-{prefix}']['needs'] == [mark]
-    assert child.data[mark]['needs'] == [f'test-base-primus-rocm-{version.replace(".","-")}-env',
-                                         f'test-base-primus-rocm-{version.replace(".","-")}-rccl',
-                                         f'test-base-primus-rocm-{version.replace(".","-")}-mpi']
-    assert child.data[f'build-{prefix}']['variables']['BASE_IMAGE'] == base['CANON_IMAGE_REF']
-    gates = [f'test-{prefix}-{name}' for name in ('stack-smoke', 'uccl-internode')]
-    app_mark = f'mark-{prefix}-tested'
-    assert child.data[app_mark]['needs'] == gates
-    assert child.data[f'publish-{prefix}']['needs'] == [app_mark]
-    for test in tests:
-        assert child.data[f'test-{prefix}-{test["name"]}']['image'] == app['CANON_IMAGE_REF']
+    base_gates = ("env", "rccl", "mpi")
+    app_gates = ("smoke", "distributed")
+    mark = gen.add_base(child, base, [{"name": name} for name in base_gates], valid=False)
+    tests = [{"name": name, "script": ["true"]} for name in app_gates]
+    ref = base["CANON_IMAGE_REF"]
+    gen.add_app(child, app, tests, {ref: mark}, {ref: False})
+
+    base_prefix = "base-fixture-rocm-1"
+    app_prefix = "app-sample-training-rocm"
+    assert child.data[f"build-{app_prefix}"]["variables"]["BASE_IMAGE"] == ref
+    assert child.data[f"build-{app_prefix}"]["needs"] == [mark]
+    for prefix, names, image, needs in (
+        (base_prefix, base_gates, ref, [] if base_exists else [f"build-{base_prefix}"]),
+        (app_prefix, app_gates, app["CANON_IMAGE_REF"], [f"build-{app_prefix}"]),
+    ):
+        gates = [f"test-{prefix}-{name}" for name in names]
+        marker = f"mark-{prefix}-tested"
+        assert child.data[marker]["needs"] == gates
+        assert child.data[f"publish-{prefix}"]["needs"] == [marker]
+        for gate in gates:
+            assert child.data[gate]["needs"] == needs
+            assert child.data[gate]["image"] == image
 
 
 @pytest.mark.parametrize("exists", [False, True])

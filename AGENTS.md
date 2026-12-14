@@ -68,6 +68,8 @@ Preserve reproducible content hashing, canonical base-image selection, generated
 
 ## Verification
 
+- Put checkout-only image recipe pytest suites in a `preflight/` directory under `Alps-Images/`, next to the recipe and outside copied or hashed inputs.
+  GitHub discovers these directories automatically; keep their tests CPU-only and runnable without CSCS infrastructure.
 - After shell edits: `git ls-files '*.sh' | xargs -r -n1 bash -n`.
 - If ShellCheck is available, run it on changed shell scripts; no repo-local ShellCheck config exists.
 - After CI YAML edits, parse `ci-pipelines/build-alps-extended-images.yaml` and `ci-pipelines/child-templates.yaml` locally, syntax-check embedded shell snippets, and use GitLab CI lint when credentials/network are available.

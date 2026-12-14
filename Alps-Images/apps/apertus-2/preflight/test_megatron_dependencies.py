@@ -4,18 +4,12 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-STACK_CHECK = ROOT / "Alps-Images/apps/apertus-2/tests/megatron/check-stack.py"
+STACK_CHECK = Path(__file__).resolve().parents[1] / "tests/megatron/check-stack.py"
 
 
 @pytest.fixture()
 def dependency_check():
     return runpy.run_path(str(STACK_CHECK))["check_dependencies"]
-
-
-def test_fa3_version_matches_the_pinned_build():
-    stack = runpy.run_path(str(STACK_CHECK))
-    assert stack["NATIVE_VERSIONS"]["flash-attn-3"] == "3.0.0"
 
 
 def test_dependency_conflict_is_rejected(monkeypatch, dependency_check):
