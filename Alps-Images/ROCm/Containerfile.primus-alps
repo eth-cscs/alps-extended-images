@@ -56,7 +56,6 @@ RUN bash /opt/alps/install-alps-rocm-stack.sh ucx
 ARG UCC_VERSION=""
 RUN bash /opt/alps/install-alps-rocm-stack.sh ucc
 ARG OMPI_VER=""
-COPY Alps-Images/patches/openmpi/ /opt/alps/patches/openmpi/
 RUN bash /opt/alps/install-alps-rocm-stack.sh ompi
 ARG AWS_OFI_NCCL_REPO=""
 ARG AWS_OFI_NCCL_COMMIT=""

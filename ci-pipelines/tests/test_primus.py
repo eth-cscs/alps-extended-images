@@ -151,12 +151,21 @@ def test_primus_build_stages_keep_component_cache_boundaries():
         'check-primus-compute.py --write'
     ) < recipe.index('install-alps-rocm-stack.sh bootstrap')
     assert recipe.index('sources/purge-network.sh') < recipe.index('install-alps-rocm-stack.sh boost')
-    assert recipe.index('install-alps-rocm-stack.sh ucc') < recipe.index('patches/openmpi/') < recipe.index(
+    assert recipe.index('install-alps-rocm-stack.sh ucc') < recipe.index(
         'install-alps-rocm-stack.sh ompi'
     ) < recipe.index('install-alps-rocm-stack.sh aws-ofi')
     assert recipe.index('install-alps-rocm-stack.sh aws-ofi') < recipe.index('install-alps-rocm-stack.sh tests')
     cleanup=(ROOT/'Alps-Images/ROCm/primus-26.8/sources/purge-network.sh').read_text()
     assert 'install-alps-rocm-stack.sh purge' in cleanup
+
+
+def test_primus_copy_sources_exist_in_build_context():
+    recipe = ROOT/'Alps-Images/ROCm/Containerfile.primus-alps'
+    for line in recipe.read_text().splitlines():
+        if line.startswith('COPY '):
+            _, source, _ = line.split()
+            path = ROOT/source.replace('${ROCM_VARIANT_DIR}', 'primus-26.8')
+            assert path.is_file() or any(child.is_file() for child in path.rglob('*')), line
 
 
 def test_retired_primus_selectors_cannot_build():
@@ -202,7 +211,7 @@ def test_primus_inputs_follow_existing_hash_scopes(tmp_path):
     )]
     # Base hashes deliberately cover the complete shared patch tree.
     # All registered bases, CUDA and ROCm, hash this tree.
-    inputs += [(path, set(commands)) for path in (tmp_path/'Alps-Images/patches/openmpi').glob('*.patch')]
+    inputs.append((tmp_path/'Alps-Images/patches/libfabric/fi_writemsg.f826281.patch', set(commands)))
     app = tmp_path/'Alps-Images/apps/apertus-2'
     inputs += [
         (app/'patches/primus268/uccl/0001-alps-cxi-rocm-ep.patch', {rocm_app}),
