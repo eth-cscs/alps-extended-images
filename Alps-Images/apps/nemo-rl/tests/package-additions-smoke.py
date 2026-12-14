@@ -18,7 +18,7 @@ PACKAGES = {
     "cupy-cuda13x": ("cupy", "14.2.0"),
     "fastokens": ("fastokens", "0.3.2"),
     "fast-hadamard-transform": ("fast_hadamard_transform", "1.1.0"),
-    "flashinfer-jit-cache": ("flashinfer_jit_cache", "0.6.16.post3"),
+    "flashinfer-jit-cache": ("flashinfer_jit_cache", "0.7.0.post1"),
     "Flask-RESTful": ("flask_restful", "0.3.10"),
     "leptonai": ("leptonai.api.v1.types.affinity", "0.26.6"),
     "nemo-lens": ("nemo.lens", "0.1.0"),

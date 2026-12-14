@@ -1,0 +1,281 @@
+From 24509940989524eba88f7bf314db8eaa7fc1245d Mon Sep 17 00:00:00 2001
+From: Andres Nowak <andresnowak52@gmail.com>
+Date: Mon, 12 Oct 2026 16:46:44 +0200
+Subject: [PATCH] Invalidate offloaded FP8 expert caches after source updates
+
+Mark cached expert copies dirty after successful local optimizer updates and reference/policy tensor copies. Gate the optional Core API on explicit offloading configuration and reject fine-grained mode without separate FP8 storage to preserve BF16 weights.
+
+swiss-ai/Nemo-RL #8 (head 19843e5a5), ported to NVIDIA-NeMo/RL 4ffad65bf.
+---
+ .../policy/workers/megatron_policy_worker.py  |  46 +++++++
+ .../test_megatron_fp8_offloading_cache.py     | 116 ++++++++++++++++++
+ .../policy/test_megatron_split_state.py       |  21 ++++
+ 3 files changed, 183 insertions(+)
+ create mode 100644 tests/unit/models/policy/test_megatron_fp8_offloading_cache.py
+
+diff --git a/nemo_rl/models/policy/workers/megatron_policy_worker.py b/nemo_rl/models/policy/workers/megatron_policy_worker.py
+index 49b3b0c4b..4de26bcf3 100644
+--- a/nemo_rl/models/policy/workers/megatron_policy_worker.py
++++ b/nemo_rl/models/policy/workers/megatron_policy_worker.py
+@@ -1,4 +1,5 @@
+ # Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
++# Modifications Copyright (c) 2026, ETH Zurich / EPFL / Swiss AI Initiative.
+ #
+ # Licensed under the Apache License, Version 2.0 (the "License");
+ # you may not use this file except in compliance with the License.
+@@ -1063,6 +1064,8 @@ class MegatronPolicyWorkerImpl(
+         param_sync_func = model_and_optimizer_state.param_sync_func
+         self.draft_model = model_and_optimizer_state.draft_model
+         self._colocated_reshard_plan = model_and_optimizer_state.colocated_reshard_plan
++
++        self._mark_offloaded_fp8_weights_dirty()
+         log_gpu_memory_diagnostics(
+             label="after_model_setup", worker_type="MegatronPolicyWorker"
+         )
+@@ -1601,6 +1604,8 @@ class MegatronPolicyWorkerImpl(
+                     update_successful, grad_norm, num_zeros_in_grad = (
+                         self.optimizer.step()
+                     )
++                    if update_successful:
++                        self._mark_offloaded_fp8_weights_dirty()
+                     # Megatron-LM PR #4116 replaced the optimizer.mtp_grad_norm attribute
+                     # with a per-group dict populated during gradient clipping. Value is
+                     # None when clip_grad == 0 or this rank owns no MTP-tagged params
+@@ -2443,6 +2448,8 @@ class MegatronPolicyWorkerImpl(
+         # opt.step clips internally (clip_grad config); operates on the
+         # already-rescaled grad. Returns (success, grad_norm, num_zeros).
+         update_successful, grad_norm, num_zeros_in_grad = self.optimizer.step()
++        if update_successful:
++            self._mark_offloaded_fp8_weights_dirty()
+         mtp_grad_norm = (
+             self.optimizer.grad_norms_by_group.get("mtp")
+             if state["mtp_enabled"]
+@@ -3086,6 +3093,41 @@ class MegatronPolicyWorkerImpl(
+             teacher_full_payload=teacher_full_payload,
+         )
+ 
++    def _mark_offloaded_fp8_weights_dirty(self) -> None:
++        """Invalidate custom expert FP8 copies after a source-weight write."""
++        model_config = self._get_model_config()
++        if not (
++            getattr(model_config, "moe_use_offloading_experts", False)
++            and getattr(model_config, "moe_use_inplace_fp8_param", False)
++            and not getattr(model_config, "moe_offloading_experts_debug_mode", False)
++        ):
++            return
++        if getattr(
++            model_config, "moe_offloading_mode", "fine-grained"
++        ) == "fine-grained" and not getattr(
++            model_config, "moe_use_extra_fp8_param_storage", False
++        ):
++            raise ValueError(
++                "NeMo-RL FP8 expert offloading requires coarse-grained mode or "
++                "moe_use_extra_fp8_param_storage=True to keep BF16 expert weights "
++                "intact for reference-state swaps and exports."
++            )
++
++        # This optional manager is specific to the CPU expert-offloading Core fork.
++        try:
++            from megatron.core.transformer.moe.experts_offloading_fp8_util import (
++                FP8ExpertsParameterManager,
++            )
++        except ImportError as exc:
++            raise RuntimeError(
++                "CPU FP8 expert offloading was requested, but this Megatron-Core "
++                "build does not provide an importable FP8ExpertsParameterManager. "
++                "Use a compatible expert-offloading Core build."
++            ) from exc
++
++        # Ranks with no local offloaded experts can have no manager or cache entries.
++        FP8ExpertsParameterManager.mark_first_microbatch()
++
+     def _apply_state_dict_to_model(
+         self,
+         source_state_dict: dict,
+@@ -3106,6 +3148,7 @@ class MegatronPolicyWorkerImpl(
+             non_blocking: Passed to the in-place copies; callers staging from
+                 pinned CPU memory must synchronize afterwards.
+         """
++        cache_marked_dirty = False
+         for state_dict_key, param_or_buf in self.model.state_dict().items():
+             if (
+                 not isinstance(param_or_buf, torch.Tensor)
+@@ -3126,6 +3169,9 @@ class MegatronPolicyWorkerImpl(
+                 and param_or_buf.shape == source_value.shape
+             ):
+                 param_or_buf.copy_(source_value, non_blocking=non_blocking)
++                if not cache_marked_dirty:
++                    self._mark_offloaded_fp8_weights_dirty()
++                    cache_marked_dirty = True
+                 continue
+ 
+             # Case 2: _extra_state (shape mismatch or non-Tensor) → set_extra_state()
+diff --git a/tests/unit/models/policy/test_megatron_fp8_offloading_cache.py b/tests/unit/models/policy/test_megatron_fp8_offloading_cache.py
+new file mode 100644
+index 000000000..9de3bd5b5
+--- /dev/null
++++ b/tests/unit/models/policy/test_megatron_fp8_offloading_cache.py
+@@ -0,0 +1,116 @@
++# Copyright (c) 2026, ETH Zurich / EPFL / Swiss AI Initiative.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++import sys
++from types import SimpleNamespace
++
++import pytest
++import torch
++
++pytest.importorskip("megatron.bridge")
++offloading = pytest.importorskip(
++    "megatron.core.transformer.moe.experts_offloading_fp8_util"
++)
++
++from nemo_rl.models.policy.workers.megatron_policy_worker import (  # noqa: E402
++    MegatronPolicyWorkerImpl,
++)
++
++pytestmark = pytest.mark.mcore
++
++MANAGER_MODULE = "megatron.core.transformer.moe.experts_offloading_fp8_util"
++
++
++def _worker(**overrides):
++    config = {
++        "moe_use_offloading_experts": True,
++        "moe_use_inplace_fp8_param": True,
++        "moe_offloading_experts_debug_mode": False,
++        "moe_offloading_mode": "coarse-grained",
++        "moe_use_extra_fp8_param_storage": False,
++    }
++    config.update(overrides)
++    worker = object.__new__(MegatronPolicyWorkerImpl)
++    worker.model = torch.nn.Linear(2, 2, bias=False)
++    worker.model.config = SimpleNamespace(**config)
++    worker.cfg = {"megatron_cfg": {"empty_unused_memory_level": 0}}
++    worker.should_disable_forward_pre_hook = False
++    worker.sampling_params = None
++    return worker
++
++
++@pytest.fixture
++def manager(monkeypatch):
++    cls = offloading.FP8ExpertsParameterManager
++    cache = object.__new__(cls)
++    cache._uid_to_is_first_microbatch = {1: False}
++    monkeypatch.setattr(cls, "_instance", cache)
++    return cache
++
++
++@pytest.mark.parametrize(
++    "overrides",
++    [
++        {"moe_use_offloading_experts": False},
++        {"moe_use_inplace_fp8_param": False},
++        {"moe_offloading_experts_debug_mode": True},
++    ],
++)
++def test_disabled_cache_does_not_import_optional_manager(monkeypatch, overrides):
++    monkeypatch.setitem(sys.modules, MANAGER_MODULE, None)
++    _worker(**overrides)._mark_offloaded_fp8_weights_dirty()
++
++
++def test_requested_cache_without_core_api_fails_explicitly(monkeypatch):
++    monkeypatch.setitem(sys.modules, MANAGER_MODULE, None)
++    with pytest.raises(RuntimeError, match="FP8ExpertsParameterManager"):
++        _worker()._mark_offloaded_fp8_weights_dirty()
++
++
++def test_fine_mode_with_extra_storage_marks_cache_dirty(manager):
++    worker = _worker(
++        moe_offloading_mode="fine-grained",
++        moe_use_extra_fp8_param_storage=True,
++    )
++    worker._mark_offloaded_fp8_weights_dirty()
++    assert manager._uid_to_is_first_microbatch[1]
++
++
++def test_fine_mode_requires_intact_bf16_source_weights():
++    with pytest.raises(ValueError, match="moe_use_extra_fp8_param_storage=True"):
++        _worker(moe_offloading_mode="fine-grained")._mark_offloaded_fp8_weights_dirty()
++
++
++def test_rank_without_local_manager_needs_no_creation(monkeypatch):
++    monkeypatch.setattr(offloading.FP8ExpertsParameterManager, "_instance", None)
++    _worker()._mark_offloaded_fp8_weights_dirty()
++    assert offloading.FP8ExpertsParameterManager._instance is None
++
++
++def test_reference_copy_and_policy_restore_each_mark_cache_dirty(manager):
++    worker = _worker()
++    original = worker.model.weight.detach().clone()
++    worker.reference_state_dict = {"weight": torch.ones_like(original)}
++    with worker.use_reference_model():
++        assert torch.equal(worker.model.weight, torch.ones_like(original))
++        assert manager._uid_to_is_first_microbatch[1]
++        # Model the flag consumption on the reference forward's first cache access.
++        manager._uid_to_is_first_microbatch[1] = False
++    assert torch.equal(worker.model.weight, original)
++    assert manager._uid_to_is_first_microbatch[1]
++
++
++def test_state_application_without_tensor_writes_leaves_cache_clean(manager):
++    _worker()._apply_state_dict_to_model({})
++    assert not manager._uid_to_is_first_microbatch[1]
+diff --git a/tests/unit/models/policy/test_megatron_split_state.py b/tests/unit/models/policy/test_megatron_split_state.py
+index 0000e8d70..4981d70d8 100644
+--- a/tests/unit/models/policy/test_megatron_split_state.py
++++ b/tests/unit/models/policy/test_megatron_split_state.py
+@@ -1,4 +1,5 @@
+ # Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
++# Modifications Copyright (c) 2026, ETH Zurich / EPFL / Swiss AI Initiative.
+ #
+ # Licensed under the Apache License, Version 2.0 (the "License");
+ # you may not use this file except in compliance with the License.
+@@ -90,6 +91,9 @@ def _make_mock_model():
+     # hook need to be able to clear it to a real None.
+     model.config.finalize_model_grads_func = MagicMock(name="ORIGINAL_FINALIZE")
+     model.config.num_moe_experts = None  # disable MoE branch
++    model.config.moe_use_offloading_experts = False
++    model.config.moe_use_inplace_fp8_param = False
++    model.config.moe_offloading_experts_debug_mode = False
+     model.config.mtp_num_layers = None  # disable MTP unless a test opts in
+     model.config.mtp_grad_scale_func = None
+     # Explicit values prevent MagicMock's auto-created attributes from making
+@@ -701,6 +705,23 @@ class TestFinish:
+         assert w._first_train_step_param_sync_func is None
+         assert w._first_train_step_forward_pre_hook_disabled is False
+ 
++    @pytest.mark.parametrize("local_success", [True, False])
++    def test_offload_cache_invalidation_uses_local_update_success(
++        self, mock_module_symbols, local_success
++    ):
++        from nemo_rl.algorithms.loss.interfaces import LossType
++
++        w = self._setup_open_step(mock_module_symbols, LossType.TOKEN_LEVEL)
++        w.optimizer.step.return_value = (local_success, 0.5, 0)
++        w._mark_offloaded_fp8_weights_dirty = MagicMock()
++        with patch(
++            f"{WORKER_MOD}.logical_and_across_model_parallel_group",
++            return_value=False,
++        ):
++            w.finish_train_step()
++
++        assert w._mark_offloaded_fp8_weights_dirty.call_count == int(local_success)
++
+     def test_keeps_first_step_param_sync_disabled_after_failed_update(
+         self, mock_module_symbols
+     ):
+-- 
+2.39.3 (Apple Git-146)
+

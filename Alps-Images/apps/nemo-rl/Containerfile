@@ -101,14 +101,16 @@ ARG UV_BREAK_SYSTEM_PACKAGES=1
 ARG UV_PYTHON_DOWNLOADS=never
 
 ARG VLLM_REPO=https://github.com/swiss-ai/vllm.git
-ARG VLLM_REF=d4d41485a1cc1aee0d906d19f41523d2fdc67463
+# swiss-ai apertus2/main: vLLM 0.31.0 + the Apertus2 model, with the DP dummy-run KV/Mamba fix (swiss-ai/vllm#24).
+ARG VLLM_REF=04e15628e2271c3917856413d3fbc0c1b1a52c4e
 ARG VLLM_MAX_JOBS=32
 ARG VLLM_NVCC_THREADS=4
 ARG VLLM_CUDA_ARCH_LIST=9.0
-ARG VLLM_VERSION_OVERRIDE=0.28.0+apertus2
+ARG VLLM_VERSION_OVERRIDE=0.31.0+apertus2
 # Ubuntu's Cargo cannot parse vLLM's resolver=3 workspace. Require the Rust
 # frontend instead of silently producing a wheel without its native components.
-ARG VLLM_RUST_VERSION=1.93.0
+# The fork's rust-toolchain.toml asks for 1.95.
+ARG VLLM_RUST_VERSION=1.95.0
 RUN set -eux; \
     source /opt/alps/package-helpers.sh; \
     apt_get update; \
@@ -190,7 +192,7 @@ FROM uv-base AS flashinfer-cache-builder
 ARG UV_BREAK_SYSTEM_PACKAGES=1
 ARG UV_PYTHON_DOWNLOADS=never
 ARG FLASHINFER_CACHE_REPO=https://github.com/flashinfer-ai/flashinfer.git
-ARG FLASHINFER_CACHE_REF=9dc1b2495b40314dec8a8cde8cd7faf5c5206702
+ARG FLASHINFER_CACHE_REF=946200de1ae94fc93fdd0926f0a13afd1fa7f0f1
 ARG FLASHINFER_CACHE_ARCH=9.0a
 ARG FLASHINFER_CACHE_MAX_JOBS=16
 ARG FLASHINFER_CACHE_NVCC_THREADS=1
@@ -200,7 +202,7 @@ RUN set -eux; \
     uv pip install --system --no-cache -c /opt/alps/base-pins.txt \
       'setuptools>=77' 'packaging>=24' wheel tqdm ninja requests nvidia-ml-py \
       "apache-tvm-ffi==${FLASHINFER_CACHE_TVM_FFI_VERSION}"; \
-    git clone --recursive --branch v0.6.16.post3 "${FLASHINFER_CACHE_REPO}" /tmp/flashinfer; \
+    git clone --recursive --branch v0.7.0.post1 "${FLASHINFER_CACHE_REPO}" /tmp/flashinfer; \
     git -C /tmp/flashinfer checkout -q "${FLASHINFER_CACHE_REF}"; \
     git -C /tmp/flashinfer submodule update --init --recursive; \
     test "$(git -C /tmp/flashinfer rev-parse HEAD)" = "${FLASHINFER_CACHE_REF}"; \
@@ -210,7 +212,7 @@ RUN set -eux; \
       MAX_JOBS="${FLASHINFER_CACHE_MAX_JOBS}" FLASHINFER_NVCC_THREADS="${FLASHINFER_CACHE_NVCC_THREADS}" \
       python3 -m pip wheel --no-cache-dir \
         --no-deps --no-build-isolation --wheel-dir /opt/wheels/flashinfer-cache .; \
-    test "$(find /opt/wheels/flashinfer-cache -maxdepth 1 -name 'flashinfer_jit_cache-0.6.16.post3-*.whl' | wc -l)" -eq 1; \
+    test "$(find /opt/wheels/flashinfer-cache -maxdepth 1 -name 'flashinfer_jit_cache-0.7.0.post1-*.whl' | wc -l)" -eq 1; \
     rm -rf /tmp/flashinfer
 
 FROM uv-base AS runtime
@@ -408,12 +410,14 @@ RUN set -eux; \
 # sampling_backend="flashinfer" in its Megatron worker, so InferenceConfig raises
 # ImportError without it — it is required, not optional.
 #
-# openai is pinned to 2.7.2 on purpose: nemo-gym requires openai<=2.7.2 and pins
-# each child server venv to the PARENT openai version, so a newer parent makes
-# every Gym child venv unresolvable. NeMo-RL core never imports openai.
-ARG RAY_VERSION=2.56.1
-ARG FLASHINFER_VERSION=0.6.16.post3
-ARG FLASHINFER_CACHE_VERSION=0.6.16.post3
+# openai 2.44.0: the vLLM 0.31 fork requires openai>=2.25 (Responses API with
+# namespace tools). nemo-gym declares openai<=2.7.2 and is installed --no-deps;
+# its clients run on 2.44.0 (rl-infra overlays that version for Gym tasks), but a
+# Gym child venv that pins the parent's openai needs Gym's cap relaxed.
+# NeMo-RL core never imports openai. Ray >=2.58 is NeMo-RL's floor since Nov 2026.
+ARG RAY_VERSION=2.58.2
+ARG FLASHINFER_VERSION=0.7.0.post1
+ARG FLASHINFER_CACHE_VERSION=0.7.0.post1
 ARG TVM_FFI_VERSION=0.1.11
 # TODO: Restore parallel uv installs once the datasets/packaged_modules EEXIST
 # failure on fuse-overlayfs is resolved; serialization slows this runtime install.
@@ -429,7 +433,7 @@ RUN set -eux; \
       "tensordict==0.13.0" \
       "swanlab==0.6.4" \
       "zstandard==0.25.0" \
-      "openai==2.7.2" \
+      "openai==2.44.0" \
       "colored==2.2.3" \
       "pybase64==1.5.0" \
       "msgspec==0.21.1" \
@@ -521,7 +525,8 @@ ARG NCCL4PY_VERSION=0.5.0
 # Both nccl.ep and nccl.m2n, including packaged CUDA 13 native libraries.
 # The cu13 extra bundles NCCL 2.30.7; runtime must still use the Alps base's NCCL.
 ARG NCCL_EXTENSIONS_VERSION=0.1.0
-ARG TRANSFER_QUEUE_COMMIT=c51614308b68c8d7a87c9b3ef62d59e14c69bde2
+# The commit NeMo-RL 4ffad65's pyproject.toml names (TransferQueue v0.1.11).
+ARG TRANSFER_QUEUE_COMMIT=05d4cc3377bee9b0f2897bbb90914ee20c0aea39
 RUN set -eux; \
     uv pip install --system --no-cache -c /opt/alps/base-pins.txt \
       "awscrt==${AWSCRT_VERSION}" \
@@ -579,7 +584,8 @@ RUN set -eux; \
 # The [cu13] extra is not optional on this base. nvidia-cutlass-dsl requires
 # nvidia-cutlass-dsl-libs-cu12 unconditionally and gates the cu13 libs behind that
 # extra, so the plain spec installs CUDA 12 binaries against a CUDA 13.1 toolkit.
-ARG CUTLASS_DSL_VERSION=4.6.2
+# The version the vLLM 0.31 fork pins.
+ARG CUTLASS_DSL_VERSION=4.7.1
 RUN set -eux; \
     uv pip install --system --no-cache -c /opt/alps/base-pins.txt \
       "nvidia-cutlass-dsl[cu13]==${CUTLASS_DSL_VERSION}"
@@ -598,7 +604,7 @@ RUN set -eux; \
 # Install vLLM runtime requirements with the NeMo API/runtime pins protected.
 # Install its source-built wheel without dependencies to preserve NGC torch.
 RUN set -eux; \
-    printf 'openai==2.7.2\nray==2.56.1\ntransformers==5.17.0\nflashinfer-python==0.6.16.post3\napache-tvm-ffi==0.1.11\nnvidia-cutlass-dsl==4.6.2\nnvtx==0.2.15\nopentelemetry-api==1.45.1\nopentelemetry-sdk==1.45.1\nopentelemetry-exporter-otlp-proto-grpc==1.45.1\nopentelemetry-exporter-otlp-proto-http==1.45.1\nopentelemetry-exporter-prometheus==0.66b1\nprotobuf==6.33.6\n' \
+    printf 'openai==2.44.0\nray==2.58.2\ntransformers==5.17.0\nflashinfer-python==0.7.0.post1\napache-tvm-ffi==0.1.11\nnvidia-cutlass-dsl==4.7.1\nnvtx==0.2.15\nopentelemetry-api==1.45.1\nopentelemetry-sdk==1.45.1\nopentelemetry-exporter-otlp-proto-grpc==1.45.1\nopentelemetry-exporter-otlp-proto-http==1.45.1\nopentelemetry-exporter-prometheus==0.66b1\nprotobuf==6.33.6\n' \
       > /tmp/vllm-runtime-constraints.txt; \
     uv pip install --system --no-cache \
       -c /opt/alps/base-pins.txt -c /tmp/vllm-runtime-constraints.txt \
@@ -706,9 +712,9 @@ for pkg, want in pins.items():
 
 PREFIXES = {
     "transformer_engine": "2.17.",
-    "ray": "2.56.",
-    "openai": "2.7.2",
-    "flashinfer-python": "0.6.16.post3",
+    "ray": "2.58.",
+    "openai": "2.44.0",
+    "flashinfer-python": "0.7.0.post1",
     "apache-tvm-ffi": "0.1.11",
     "tilelang": "0.1.12",
     "nvtx": "0.2.15",
@@ -722,7 +728,7 @@ PREFIXES = {
     "nixl-cu13": "1.3.2",
     "nccl-extensions": "0.1.0",
     "nvidia-nccl-cu13": "2.30.7",
-    "nvidia-cutlass-dsl": "4.6.2",
+    "nvidia-cutlass-dsl": "4.7.1",
     "transformers": "5.17.0",
     "megatron-energon": "7.4.0",
     "hydra-core": "1.3.2",
@@ -731,8 +737,8 @@ for pkg, prefix in PREFIXES.items():
     got = md.version(pkg)
     assert got.startswith(prefix), f"{pkg}: expected {prefix}*, got {got}"
 
-assert md.version("vllm") == "0.28.0+apertus2", md.version("vllm")
-assert md.version("flashinfer-jit-cache") == "0.6.16.post3"
+assert md.version("vllm") == "0.31.0+apertus2", md.version("vllm")
+assert md.version("flashinfer-jit-cache") == "0.7.0.post1"
 assert md.version("nemo-lens") == "0.1.0"
 assert md.version("opentelemetry-sdk") == "1.45.1"
 assert md.version("opentelemetry-exporter-prometheus") == "0.66b1"
