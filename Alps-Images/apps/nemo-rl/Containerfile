@@ -201,6 +201,9 @@ RUN set -eux; \
 
 # Build only the GH200 SM90a FlashInfer cache assets. The architecture is explicit
 # because source builds must not probe for a CUDA device on the builder.
+# Since FlashInfer 0.7, flashinfer-jit-cache is a shim, and the compiled modules
+# are in one provider wheel per architecture (flashinfer-jit-cache-sm90a here),
+# found at runtime through its entry point; build the provider, then the shim.
 FROM uv-base AS flashinfer-cache-builder
 ARG UV_BREAK_SYSTEM_PACKAGES=1
 ARG UV_PYTHON_DOWNLOADS=never
@@ -220,12 +223,18 @@ RUN set -eux; \
     git -C /tmp/flashinfer submodule update --init --recursive; \
     test "$(git -C /tmp/flashinfer rev-parse HEAD)" = "${FLASHINFER_CACHE_REF}"; \
     mkdir -p /opt/wheels/flashinfer-cache; \
+    export FLASHINFER_CUDA_ARCH_LIST="${FLASHINFER_CACHE_ARCH}" CUDA_HOME=/usr/local/cuda \
+      MAX_JOBS="${FLASHINFER_CACHE_MAX_JOBS}" FLASHINFER_NVCC_THREADS="${FLASHINFER_CACHE_NVCC_THREADS}"; \
+    cd /tmp/flashinfer/flashinfer-jit-cache-provider; \
+    FLASHINFER_JIT_CACHE_PROVIDER_ARCH="${FLASHINFER_CACHE_ARCH}" \
+      python3 -m pip wheel --no-cache-dir \
+        --no-deps --no-build-isolation --wheel-dir /opt/wheels/flashinfer-cache .; \
     cd /tmp/flashinfer/flashinfer-jit-cache; \
-    FLASHINFER_CUDA_ARCH_LIST="${FLASHINFER_CACHE_ARCH}" CUDA_HOME=/usr/local/cuda \
-      MAX_JOBS="${FLASHINFER_CACHE_MAX_JOBS}" FLASHINFER_NVCC_THREADS="${FLASHINFER_CACHE_NVCC_THREADS}" \
+    FLASHINFER_JIT_CACHE_PROVIDER_ARCHS="${FLASHINFER_CACHE_ARCH}" \
       python3 -m pip wheel --no-cache-dir \
         --no-deps --no-build-isolation --wheel-dir /opt/wheels/flashinfer-cache .; \
     test "$(find /opt/wheels/flashinfer-cache -maxdepth 1 -name 'flashinfer_jit_cache-0.7.0.post1-*.whl' | wc -l)" -eq 1; \
+    test "$(find /opt/wheels/flashinfer-cache -maxdepth 1 -name 'flashinfer_jit_cache_sm90a-0.7.0.post1-*.whl' | wc -l)" -eq 1; \
     rm -rf /tmp/flashinfer
 
 FROM uv-base AS runtime
@@ -634,8 +643,11 @@ RUN set -eux; \
 COPY --from=flashinfer-cache-builder /opt/wheels/flashinfer-cache/ /opt/wheels/flashinfer-cache/
 RUN set -eux; \
     uv pip install --system --no-cache --no-deps \
-      /opt/wheels/flashinfer-cache/flashinfer_jit_cache-*.whl; \
+      /opt/wheels/flashinfer-cache/flashinfer_jit_cache-*.whl \
+      /opt/wheels/flashinfer-cache/flashinfer_jit_cache_sm90a-*.whl; \
     test "$(python3 -c 'import importlib.metadata as m; print(m.version("flashinfer-jit-cache"))')" = "${FLASHINFER_CACHE_VERSION}"; \
+    test "$(python3 -c 'import importlib.metadata as m; print(m.version("flashinfer-jit-cache-sm90a"))')" = "${FLASHINFER_CACHE_VERSION}"; \
+    python3 -c 'import flashinfer_jit_cache as c; p = c.get_jit_cache_providers(); assert [x.provider_id for x in p] == ["sm90a"], p; assert "silu_and_mul" in p[0].modules'; \
     rm -rf /opt/wheels/flashinfer-cache
 
 # NemoLens 0.1.0 declares Python >=3.13 although its API works on this Python 3.12
@@ -752,6 +764,7 @@ for pkg, prefix in PREFIXES.items():
 
 assert md.version("vllm") == "0.31.0+apertus2", md.version("vllm")
 assert md.version("flashinfer-jit-cache") == "0.7.0.post1"
+assert md.version("flashinfer-jit-cache-sm90a") == "0.7.0.post1"
 assert md.version("nemo-lens") == "0.1.0"
 assert md.version("opentelemetry-sdk") == "1.45.1"
 assert md.version("opentelemetry-exporter-prometheus") == "0.66b1"
