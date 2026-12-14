@@ -1,0 +1,60 @@
+From 128611e8a401dd38f929544398a067c72adfeefe Mon Sep 17 00:00:00 2001
+From: Andres Nowak <andresnowak52@gmail.com>
+Date: Tue, 6 Oct 2026 10:35:19 +0200
+Subject: [PATCH] fix(megatron): load checkpoints without autograd
+
+Wrap policy and reference-model checkpoint loading in torch.no_grad() to avoid autograd errors when loading modifies tensor views created outside grad mode.
+
+swiss-ai/Nemo-RL #5 (head fe7e3fe71), ported to NVIDIA-NeMo/RL 4ffad65bf.
+
+Signed-off-by: Andres Nowak <andresnowak52@gmail.com>
+---
+ nemo_rl/models/megatron/setup.py | 25 +++++++++++++++----------
+ 1 file changed, 15 insertions(+), 10 deletions(-)
+
+diff --git a/nemo_rl/models/megatron/setup.py b/nemo_rl/models/megatron/setup.py
+index 3a39a6866..b79f1a45f 100644
+--- a/nemo_rl/models/megatron/setup.py
++++ b/nemo_rl/models/megatron/setup.py
+@@ -2834,7 +2834,10 @@ def setup_model_and_optimizer(
+     if should_load_checkpoint:
+         if pre_load_checkpoint_hook is not None:
+             pre_load_checkpoint_hook(state, model)
+-        with _sync_consumed_samples_on_scheduler_load(state, scheduler):
++        with (
++            _sync_consumed_samples_on_scheduler_load(state, scheduler),
++            torch.no_grad(),
++        ):
+             load_checkpoint(
+                 state,
+                 model,
+@@ -3094,15 +3097,17 @@ def setup_reference_model_state(
+         if should_load_checkpoint:
+             if pre_load_checkpoint_hook is not None:
+                 pre_load_checkpoint_hook(ref_state, reference_model)
+-            load_checkpoint(
+-                ref_state,
+-                reference_model,
+-                None,  # no optimizer
+-                None,  # no scheduler
+-                checkpointing_context=ref_ckpt_context,
+-                skip_load_to_model_and_opt=HAVE_FSDP2
+-                and megatron_cfg.dist.use_torch_fsdp2,
+-            )
++            # Checkpoint loading modifies views created outside grad mode.
++            with torch.no_grad():
++                load_checkpoint(
++                    ref_state,
++                    reference_model,
++                    None,  # no optimizer
++                    None,  # no scheduler
++                    checkpointing_context=ref_ckpt_context,
++                    skip_load_to_model_and_opt=HAVE_FSDP2
++                    and megatron_cfg.dist.use_torch_fsdp2,
++                )
+ 
+         reference_state_dict = {}
+         if should_load_checkpoint or use_peft:
+-- 
+2.39.3 (Apple Git-146)
+

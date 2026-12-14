@@ -2,7 +2,7 @@ aniso8601==10.0.1
 comet-ml==3.58.7
 cupy-cuda13x==14.2.0
 fastokens==0.3.2
-flashinfer-jit-cache==0.6.16.post3
+flashinfer-jit-cache==0.7.0.post1
 Flask-RESTful==0.3.10
 nemo-lens==0.1.0
 nemo-run==0.11.1

@@ -1,0 +1,197 @@
+From 12c389c6c571aa3d5d79e8ecae94a522c8349c26 Mon Sep 17 00:00:00 2001
+From: Andres Nowak <andresnowak52@gmail.com>
+Date: Thu, 8 Oct 2026 09:13:40 +0200
+Subject: [PATCH] fix: limit the tokenizer version check to DeepSeek failures
+
+swiss-ai/Nemo-RL #1 (head 40a766b21), ported to NVIDIA-NeMo/RL 4ffad65bf as one commit. It
+carries the PR's three changes beyond #5 (which is its own commit) and beyond max_requests
+(75c7ec4e9, already in 4ffad65bf):
+
+- feat(megatron): initialize KDA inference state (5f9f868da; same diff as #6's 2bd5dc71c)
+- fix(megatron): bind inference coordinator to node IP (bb6184726; same diff as #7)
+- fix: scope tokenizer compatibility guard to DeepSeek failures (40a766b21). Run the
+  Transformers version guard and private-registry imports only after a tokenizer failure is
+  confirmed to use model_type deepseek_v3; the guard keeps 4ffad65bf's bound (< 5.20).
+
+Signed-off-by: Andres Nowak <andresnowak52@gmail.com>
+---
+ .../generation/megatron/megatron_worker.py    | 16 +++++
+ nemo_rl/models/policy/__init__.py             | 61 ++++++++++++++-----
+ .../test_megatron_generation_parse.py         | 29 ++++++++-
+ 3 files changed, 89 insertions(+), 17 deletions(-)
+
+diff --git a/nemo_rl/models/generation/megatron/megatron_worker.py b/nemo_rl/models/generation/megatron/megatron_worker.py
+index 45bd5f411..edd742e2e 100644
+--- a/nemo_rl/models/generation/megatron/megatron_worker.py
++++ b/nemo_rl/models/generation/megatron/megatron_worker.py
+@@ -613,6 +613,15 @@ class MegatronGenerationMixin:
+         mamba_inference_state_config = MambaInferenceStateConfig.from_model(
+             inference_model
+         )
++        kda_inference_state_config = None
++        if getattr(model_config, "experimental_attention_variant", None) == "kda":
++            from megatron.core.inference.config import KDAInferenceStateConfig
++
++            kda_inference_state_config = KDAInferenceStateConfig.from_model(
++                inference_model
++            )
++            if kda_inference_state_config is None:
++                raise ValueError("KDA model has no KDA inference state")
+         is_hybrid_model = mamba_inference_state_config is not None
+         if is_hybrid_model:
+             if (
+@@ -706,6 +715,10 @@ class MegatronGenerationMixin:
+             "video_preprocessing_config": video_preprocessing_config,
+             "multimodal_prompt_config": multimodal_prompt_config,
+         }
++        if kda_inference_state_config is not None:
++            inference_config_kwargs["kda_inference_state_config"] = (
++                kda_inference_state_config
++            )
+         _apply_optional_inference_config_kwargs(
+             inference_config_kwargs, mcore_generation_config
+         )
+@@ -762,9 +775,12 @@ class MegatronGenerationMixin:
+ 
+     async def _start_inference_coordinator(self):
+         """Start the inference coordinator and engine loop."""
++        from nemo_rl.distributed.virtual_cluster import _get_node_ip_local
++
+         self.coordinator_addr = await self.dynamic_inference_engine.start_listening_to_data_parallel_coordinator(
+             inference_coordinator_port=None,
+             launch_inference_coordinator=True,
++            hostname=_get_node_ip_local(),
+         )
+         if torch.distributed.get_rank() == 0:
+             from megatron.core.inference.inference_client import InferenceClient
+diff --git a/nemo_rl/models/policy/__init__.py b/nemo_rl/models/policy/__init__.py
+index 6fd14a7ec..c162edf51 100644
+--- a/nemo_rl/models/policy/__init__.py
++++ b/nemo_rl/models/policy/__init__.py
+@@ -50,22 +50,7 @@ def _patch_transformers_tokenizer_class_set():
+     import transformers
+     from packaging.version import Version as PkgVersion
+ 
+-    # Transformers 5.16.1 still ships both registry entries, so the patch remains
+-    # load-bearing across the currently supported backend environments.
+-    # TODO: remove this patch (and the assert below) once the deepseek_v3
+-    # entries actually disappear upstream.
+-    # https://github.com/NVIDIA-NeMo/RL/issues/2764
+-    assert PkgVersion(transformers.__version__) < PkgVersion("5.20.0"), (
+-        f"transformers {transformers.__version__} detected. "
+-        "The deepseek_v3 tokenizer-blocklist patch was verified against <5.20. "
+-        "Check if the upstream fix now applies and remove this patch if so."
+-    )
+-
+     from transformers import AutoTokenizer
+-    from transformers.models.auto.tokenization_auto import (
+-        MODELS_WITH_INCORRECT_HUB_TOKENIZER_CLASS,
+-        TOKENIZER_MAPPING_NAMES,
+-    )
+ 
+     _original_from_pretrained = AutoTokenizer.from_pretrained
+ 
+@@ -77,11 +62,55 @@ def _patch_transformers_tokenizer_class_set():
+             return _original_from_pretrained(
+                 pretrained_model_name_or_path, *args, **kwargs
+             )
+-        except Exception:
++        except Exception as tokenizer_error:
+             # Moonlight goes here: it ships no tokenizer.json (only
+             # tiktoken.model + remote-code TikTokenTokenizer), so the blocklist
+             # prevents loading. Strip deepseek_v3 from the registries so
+             # trust_remote_code / auto_map takes over.
++            config = kwargs.get("config")
++            if config is None:
++                try:
++                    from transformers import AutoConfig
++
++                    config_kwargs = {
++                        key: kwargs[key]
++                        for key in (
++                            "cache_dir",
++                            "force_download",
++                            "local_files_only",
++                            "revision",
++                            "subfolder",
++                            "token",
++                            "trust_remote_code",
++                        )
++                        if key in kwargs
++                    }
++                    config = AutoConfig.from_pretrained(
++                        pretrained_model_name_or_path, **config_kwargs
++                    )
++                except Exception:
++                    raise tokenizer_error
++
++            if getattr(config, "model_type", None) != "deepseek_v3":
++                raise tokenizer_error
++
++            # Only DeepSeek failures use these private Transformers registries.
++            # Transformers 5.16.1 still ships both entries, but their API may
++            # change in 5.20. TODO: remove this patch once they disappear.
++            # https://github.com/NVIDIA-NeMo/RL/issues/2764
++            assert PkgVersion(transformers.__version__) < PkgVersion("5.20.0"), (
++                f"transformers {transformers.__version__} detected. "
++                "The deepseek_v3 tokenizer-blocklist patch was verified against <5.20. "
++                "Check if the upstream fix now applies and remove this patch if so."
++            )
++
++            # Import private registries lazily so unrelated tokenizer paths do
++            # not depend on their availability.
++            from transformers.models.auto.tokenization_auto import (
++                MODELS_WITH_INCORRECT_HUB_TOKENIZER_CLASS,
++                TOKENIZER_MAPPING_NAMES,
++            )
++
+             MODELS_WITH_INCORRECT_HUB_TOKENIZER_CLASS.discard("deepseek_v3")
+             TOKENIZER_MAPPING_NAMES.pop("deepseek_v3", None)
+             return _original_from_pretrained(
+diff --git a/tests/unit/models/generation/test_megatron_generation_parse.py b/tests/unit/models/generation/test_megatron_generation_parse.py
+index a51459aa0..89b89633e 100644
+--- a/tests/unit/models/generation/test_megatron_generation_parse.py
++++ b/tests/unit/models/generation/test_megatron_generation_parse.py
+@@ -29,7 +29,7 @@ socket/plumbing contracts, pinned here without a GPU.
+ 
+ import socket
+ from types import SimpleNamespace
+-from unittest.mock import MagicMock
++from unittest.mock import AsyncMock, MagicMock
+ 
+ import pytest
+ import torch
+@@ -507,3 +507,30 @@ def test_http_server_defaults_follow_generation_sampling(
+     started = _start_stubbed_http_server(monkeypatch, sampling_cfg=sampling)
+ 
+     assert {key: started[key] for key in expected} == expected
++
++
++@pytest.mark.asyncio
++@pytest.mark.mcore
++async def test_start_inference_coordinator_binds_to_node_ip(monkeypatch):
++    """The coordinator binds to a reachable node IP on Slurm."""
++    from nemo_rl.distributed import virtual_cluster
++
++    worker = object.__new__(MegatronGenerationMixin)
++    worker.dynamic_inference_engine = SimpleNamespace(
++        start_listening_to_data_parallel_coordinator=AsyncMock(
++            return_value="tcp://10.0.0.1:1234"
++        )
++    )
++    worker._inference_engine_asleep = True
++    monkeypatch.setattr(virtual_cluster, "_get_node_ip_local", lambda: "10.0.0.1")
++    monkeypatch.setattr(torch.distributed, "get_rank", lambda: 1)
++
++    await worker._start_inference_coordinator()
++
++    worker.dynamic_inference_engine.start_listening_to_data_parallel_coordinator.assert_awaited_once_with(
++        inference_coordinator_port=None,
++        launch_inference_coordinator=True,
++        hostname="10.0.0.1",
++    )
++    assert worker.coordinator_addr == "tcp://10.0.0.1:1234"
++    assert worker._inference_engine_asleep is False
+-- 
+2.39.3 (Apple Git-146)
+
