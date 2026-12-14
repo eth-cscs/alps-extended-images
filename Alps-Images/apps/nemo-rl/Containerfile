@@ -128,6 +128,7 @@ RUN set -eux; \
       setuptools-rust setuptools-scm wheel; \
     uv pip uninstall --system grpcio-tools
 
+COPY Alps-Images/apps/nemo-rl/patches/vllm/ /opt/alps/vllm-patches/
 RUN set -eux; \
     export PATH="/opt/rust/bin:${PATH}" CARGO_HOME=/tmp/cargo \
       VLLM_TARGET_DEVICE=cuda VLLM_REQUIRE_RUST_FRONTEND=1 \
@@ -141,6 +142,8 @@ RUN set -eux; \
     cd /tmp/vllm; \
     git checkout -q "${VLLM_REF}"; \
     git submodule update --init --recursive; \
+    # The Alps base supplies CUDA; optional wheel toolkits must not replace it.
+    for patch in /opt/alps/vllm-patches/*.patch; do git apply "$patch"; done; \
     cargo --version; \
     cargo metadata --no-deps --manifest-path rust/Cargo.toml --format-version 1 >/dev/null; \
     python use_existing_torch.py --prefix || python use_existing_torch.py; \

@@ -25,6 +25,7 @@ repository root. This workflow selects the canonical base image.
 Build timestamps, commit metadata and image labels are applied at the end of the final runtime stage.
 When the base image and component inputs are unchanged, metadata-only changes do not invalidate software-build layers.
 The TorchMemorySaver preload is enabled after the final `RUN` because it requires the CUDA driver library supplied at runtime.
+The vLLM requirements patch installs Humming without its optional CUDA wheel toolkit, preserving the CUDA toolkit supplied by the Alps base in both the builder and runtime stages.
 
 ## Runtime and additions
 
