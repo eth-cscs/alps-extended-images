@@ -110,12 +110,14 @@ ARG VLLM_VERSION_OVERRIDE=0.31.0+apertus2
 # Ubuntu's Cargo cannot parse vLLM's resolver=3 workspace. Require the Rust
 # frontend instead of silently producing a wheel without its native components.
 # The fork's rust-toolchain.toml asks for 1.95.
+# libdw-dev: DeepGEMM's deep_jit includes elfutils/libdwfl.h (headers only, as in
+# upstream vLLM's build stage; the module does not link libdw).
 ARG VLLM_RUST_VERSION=1.95.0
 RUN set -eux; \
     source /opt/alps/package-helpers.sh; \
     apt_get update; \
     apt_get install -y --no-install-recommends \
-      build-essential ca-certificates cmake curl git ninja-build \
+      build-essential ca-certificates cmake curl git libdw-dev ninja-build \
       pkg-config python3-dev xz-utils; \
     rm -rf /var/lib/apt/lists/*; \
     curl -fsSL "https://static.rust-lang.org/dist/rust-${VLLM_RUST_VERSION}-aarch64-unknown-linux-gnu.tar.xz" \
