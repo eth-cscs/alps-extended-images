@@ -226,6 +226,7 @@ BASE_TEST_TEMPLATES = {
     "rocm": {
         "env": ".child-rocm-base-env-test-template",
         "collectives": ".child-rocm-base-collectives-test-template",
+        "cxi-hybrid-mr-desc": ".child-rocm-base-cxi-hybrid-mr-desc-test-template",
     },
 }
 # Adding a new accelerator family requires registering its base test templates

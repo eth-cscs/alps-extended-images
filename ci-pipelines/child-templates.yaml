@@ -225,19 +225,20 @@ include:
     SLURM_JOB_NUM_NODES: 2
     SLURM_NTASKS: 8
 
-# CUDA base libfabric CXI test for the hybrid MR desc patch: correctness of
-# AMO/RMA/FI_INJECT operand copies, and zero MR cache lookups per post with a
-# valid desc. Runs the test source from the repo checkout.
-.child-cuda-base-cxi-hybrid-mr-desc-test-template:
+# Both accelerator families run the same correctness and MR-cache assertions.
+# Keep resource limits here; family templates select the runner and GPU runtime.
+.child-base-cxi-hybrid-mr-desc-test-template:
   stage: test-base
-  extends: [.container-runner-clariden-gh200, .child-slurm-template]
   timeout: 30m
-  script:
-    - bash tests/integration/cxi-hybrid-mr-desc/run.sh
   variables:
     SLURM_JOB_NUM_NODES: 1
     SLURM_NTASKS: 1
     SLURM_TIMELIMIT: '00:30:00'
+
+.child-cuda-base-cxi-hybrid-mr-desc-test-template:
+  extends: [.container-runner-clariden-gh200, .child-slurm-template, .child-base-cxi-hybrid-mr-desc-test-template]
+  script:
+    - bash tests/integration/cxi-hybrid-mr-desc/run.sh cuda
 
 # CUDA base hardware/software diagnosis via vetnode.
 .child-cuda-vetnode-test-template:
@@ -386,6 +387,12 @@ include:
   variables:
     SLURM_JOB_NUM_NODES: 1
     SLURM_NTASKS: 1
+
+# ROCm uses HIP allocations and FI_HMEM_ROCR, not CUDA compatibility APIs.
+.child-rocm-base-cxi-hybrid-mr-desc-test-template:
+  extends: [.container-runner-beverin-mi300, .child-slurm-template, .child-base-cxi-hybrid-mr-desc-test-template]
+  script:
+    - bash tests/integration/cxi-hybrid-mr-desc/run.sh rocm
 
 # ROCm base multi-node RCCL and MPI smoke test.
 .child-rocm-base-collectives-test-template:

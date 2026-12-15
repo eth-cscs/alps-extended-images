@@ -156,8 +156,8 @@ The root `.dockerignore` policy is also hashed.
 Tested-marker tags have the form `<canonical-tag>-tested-<validation-hash>` and are valid only when they point to the same digest as the canonical image.
 
 Hardware integration tests live under [`tests/integration/`](tests/integration/), separate from the CI-helper unit tests in `ci-pipelines/tests/`.
-The CXI test compiles its C driver inside the CUDA base image on a GH200 runner and checks operand-copy correctness and MR-cache lookups.
-The provider patch is shared by CUDA and ROCm, but this test does not cover ROCm device memory.
+The CXI test compiles the same C driver against CUDA on GH200 or HIP on MI300A and checks operand-copy correctness and MR-cache lookups for host and device memory.
+Its CI jobs run on Clariden and Beverin, respectively.
 Integration-test sources affect validation hashes, not image content hashes.
 
 **Build-cache policy:**

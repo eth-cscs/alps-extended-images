@@ -6,14 +6,14 @@
  * One process, one domain, two RDM endpoints (initiator and target) on the
  * same NIC. Targets are host memory: key 7 is an optimized MR (IDC capable),
  * key 1000 a standard MR (never IDC, so FI_INJECT uses the DMA bounce path).
- * Sources are host or cudaMalloc memory, at a non-zero offset in a larger MR.
+ * Sources are host or device memory, at a non-zero offset in a larger MR.
  *
  * Usage:
  *   hyb_desc_test check   <hybrid>   all ops x desc modes, optimized key
  *   hyb_desc_test inject  <hybrid>   FI_INJECT: both keys, with and without
  *                                    FI_COMPLETION, source poisoned after post
  *   hyb_desc_test famo-dc <hybrid>   upstream NULL-counter crash (expected failure)
- *   hyb_desc_test mrcache <hybrid> <[inj-]op> <host|cuda> <n> <valid|null>
+ *   hyb_desc_test mrcache <hybrid> <[inj-]op> <host|device> <n> <valid|null>
  *                         [opt|std]  n posts, then a clean close, so the MR
  *                                    cache logs its stats (FI_LOG_LEVEL=info)
  *
@@ -27,7 +27,32 @@
 #include <string.h>
 #include <time.h>
 
+/* Only the runtime API and libfabric memory interface differ by accelerator. */
+#if defined(CXI_TEST_ROCM)
+#include <hip/hip_runtime_api.h>
+typedef hipError_t gpu_error_t;
+#define GPU_SUCCESS hipSuccess
+#define GPU_HMEM_IFACE FI_HMEM_ROCR
+#define gpu_error_string hipGetErrorString
+#define gpu_malloc hipMalloc
+#define gpu_memcpy hipMemcpy
+#define GPU_HOST_TO_DEVICE hipMemcpyHostToDevice
+#define GPU_DEVICE_TO_HOST hipMemcpyDeviceToHost
+#define gpu_set_device hipSetDevice
+#elif defined(CXI_TEST_CUDA)
 #include <cuda_runtime.h>
+typedef cudaError_t gpu_error_t;
+#define GPU_SUCCESS cudaSuccess
+#define GPU_HMEM_IFACE FI_HMEM_CUDA
+#define gpu_error_string cudaGetErrorString
+#define gpu_malloc cudaMalloc
+#define gpu_memcpy cudaMemcpy
+#define GPU_HOST_TO_DEVICE cudaMemcpyHostToDevice
+#define GPU_DEVICE_TO_HOST cudaMemcpyDeviceToHost
+#define gpu_set_device cudaSetDevice
+#else
+#error "Compile with CXI_TEST_CUDA or CXI_TEST_ROCM"
+#endif
 #include <rdma/fabric.h>
 #include <rdma/fi_atomic.h>
 #include <rdma/fi_cm.h>
@@ -40,9 +65,9 @@
 #define CHK(x) do { int _r = (x); if (_r) { \
 	fprintf(stderr, "%s:%d %s = %d (%s)\n", __FILE__, __LINE__, #x, _r, \
 		fi_strerror(-_r)); exit(2); } } while (0)
-#define CUCHK(x) do { cudaError_t _e = (x); if (_e != cudaSuccess) { \
+#define GPUCHK(x) do { gpu_error_t _e = (x); if (_e != GPU_SUCCESS) { \
 	fprintf(stderr, "%s:%d %s: %s\n", __FILE__, __LINE__, #x, \
-		cudaGetErrorString(_e)); exit(2); } } while (0)
+		gpu_error_string(_e)); exit(2); } } while (0)
 
 #define OPT_KEY 7		/* < 100: optimized MR, IDC capable */
 #define STD_KEY 1000		/* >= 100: standard MR, never IDC */
@@ -51,9 +76,9 @@
 #define SRC_OFF 12344		/* non-zero, 8-byte aligned, not page aligned */
 #define MAX_INJECT 192		/* CXIP_INJECT_SIZE */
 
-enum mem { MEM_HOST, MEM_CUDA };
+enum mem { MEM_HOST, MEM_DEVICE };
 enum dmode { D_VALID, D_NULL, D_GARBAGE, D_OTHER_MR };
-static const char *mem_s[] = { "host", "cuda" };
+static const char *mem_s[] = { "host", "device" };
 static const char *dmode_s[] = { "valid", "null", "garbage", "other-mr" };
 
 enum kind { K_AMO, K_FETCH, K_CMP, K_RMA };
@@ -163,16 +188,16 @@ static void wait_cq(int n)
 
 static void put_val(struct region *r, size_t off, const void *v, size_t len)
 {
-	if (r->mem == MEM_CUDA)
-		CUCHK(cudaMemcpy(r->base + off, v, len, cudaMemcpyHostToDevice));
+	if (r->mem == MEM_DEVICE)
+		GPUCHK(gpu_memcpy(r->base + off, v, len, GPU_HOST_TO_DEVICE));
 	else
 		memcpy(r->base + off, v, len);
 }
 
 static void get_val(struct region *r, size_t off, void *v, size_t len)
 {
-	if (r->mem == MEM_CUDA)
-		CUCHK(cudaMemcpy(v, r->base + off, len, cudaMemcpyDeviceToHost));
+	if (r->mem == MEM_DEVICE)
+		GPUCHK(gpu_memcpy(v, r->base + off, len, GPU_DEVICE_TO_HOST));
 	else
 		memcpy(v, r->base + off, len);
 }
@@ -223,12 +248,12 @@ static struct fid_mr *reg(void *buf, size_t len, enum fi_hmem_iface iface,
 static void region_init(struct region *r, enum mem mem)
 {
 	r->mem = mem;
-	if (mem == MEM_CUDA)
-		CUCHK(cudaMalloc((void **)&r->base, SRC_LEN));
+	if (mem == MEM_DEVICE)
+		GPUCHK(gpu_malloc((void **)&r->base, SRC_LEN));
 	else
 		r->base = aligned_alloc(4096, SRC_LEN);
 	r->mr = reg(r->base, SRC_LEN,
-		    mem == MEM_CUDA ? FI_HMEM_CUDA : FI_HMEM_SYSTEM,
+		    mem == MEM_DEVICE ? GPU_HMEM_IFACE : FI_HMEM_SYSTEM,
 		    FI_READ | FI_WRITE | FI_SEND | FI_RECV, next_key++, ep_i);
 }
 
@@ -423,7 +448,7 @@ static void run_mode(bool inject)
 		dms[nd++] = D_NULL;
 	}
 
-	for (int m = MEM_HOST; m <= MEM_CUDA; m++) {
+	for (int m = MEM_HOST; m <= MEM_DEVICE; m++) {
 		for (int di = 0; di < nd; di++) {
 			enum dmode d = dms[di];
 			struct descs ds = descs_for(m, d);
@@ -479,7 +504,7 @@ static int run_mrcache(int argc, char **argv)
 {
 	const char *id = argv[3];
 	bool inject = !strncmp(id, "inj-", 4);
-	enum mem m = strcmp(argv[4], "cuda") ? MEM_HOST : MEM_CUDA;
+	enum mem m = strcmp(argv[4], "device") ? MEM_HOST : MEM_DEVICE;
 	long n = atol(argv[5]);
 	enum dmode d = strcmp(argv[6], "valid") ? D_NULL : D_VALID;
 	bool std = argc > 7 && !strcmp(argv[7], "std");
@@ -508,7 +533,7 @@ static int run_mrcache(int argc, char **argv)
 
 	CHK(fi_close(&opt_mr->fid));
 	CHK(fi_close(&std_mr->fid));
-	for (int k = MEM_HOST; k <= MEM_CUDA; k++) {
+	for (int k = MEM_HOST; k <= MEM_DEVICE; k++) {
 		CHK(fi_close(&src[k].mr->fid));
 		CHK(fi_close(&aux[k].mr->fid));
 		CHK(fi_close(&res[k].mr->fid));
@@ -576,7 +601,7 @@ static void setup(void)
 	std_mr = reg(std_tgt, TGT_LEN, FI_HMEM_SYSTEM,
 		     FI_REMOTE_READ | FI_REMOTE_WRITE, STD_KEY, ep_t);
 
-	for (int m = MEM_HOST; m <= MEM_CUDA; m++) {
+	for (int m = MEM_HOST; m <= MEM_DEVICE; m++) {
 		region_init(&src[m], m);
 		region_init(&aux[m], m);
 		region_init(&res[m], m);
@@ -598,7 +623,7 @@ int main(int argc, char **argv)
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	hybrid = atoi(argv[2]);
 	selective = !strcmp(mode, "inject");
-	CUCHK(cudaSetDevice(0));
+	GPUCHK(gpu_set_device(0));
 	setup();
 
 	if (!strcmp(mode, "mrcache"))

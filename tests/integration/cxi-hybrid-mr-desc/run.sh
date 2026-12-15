@@ -1,7 +1,7 @@
 #!/bin/bash
 # CI test for the libfabric CXI patch prov_cxi_hybrid_mr_desc_copy.
 #
-# Builds hyb_desc_test.c against the image's libfabric and CUDA, then runs:
+# Builds hyb_desc_test.c against the image's libfabric and selected GPU runtime:
 #   1. correctness: all AMO/RMA ops, host and GPU sources, hybrid on/off,
 #      valid/NULL/garbage/other-MR descs, IDC and DMA paths;
 #   2. FI_INJECT correctness: IDC and DMA bounce paths, with and without
@@ -9,20 +9,45 @@
 #   3. expected upstream failures, rechecked when upgrading libfabric;
 #   4. MR cache searches per post: 0 with a valid desc proves the patch is
 #      active. Without the patch these cases do 1-2 searches per post.
-# Needs one GH200 node with a CXI NIC and a GPU.
+# Usage: run.sh cuda|rocm. Needs one GH200 or MI300A node with a CXI NIC.
 set -uo pipefail
+
+case "${1:-}" in
+  cuda)
+    cuda=${CUDA_HOME:-/usr/local/cuda}
+    gpu_cflags=(-DCXI_TEST_CUDA "-I$cuda/include")
+    gpu_ldflags=("-L$cuda/lib64" -lcudart)
+    ;;
+  rocm)
+    # Use the same development view as the ROCm base's other compiled tests.
+    # shellcheck disable=SC1091
+    source /opt/alps/env/alps-rocm-build.env || exit 1
+    : "${ROCM_BUILD_PREFIX:?ROCM_BUILD_PREFIX missing from alps-rocm-build.env}"
+    rocm_libdir="$ROCM_BUILD_PREFIX/lib"
+    if [[ -d "$ROCM_BUILD_PREFIX/lib64" ]]; then
+      rocm_libdir="$ROCM_BUILD_PREFIX/lib64"
+    fi
+    gpu_cflags=(-DCXI_TEST_ROCM -D__HIP_PLATFORM_AMD__ "-I$ROCM_BUILD_PREFIX/include")
+    gpu_ldflags=("-L$rocm_libdir" "-Wl,-rpath,$rocm_libdir" -lamdhip64)
+    ;;
+  *)
+    echo "Usage: $0 cuda|rocm" >&2
+    exit 2
+    ;;
+esac
 
 here=$(dirname "$(realpath "$0")")
 work=$(mktemp -d /tmp/cxi-hybrid-mr-desc.XXXXXX)
+trap 'rm -rf "$work"' EXIT
 B=$work/hyb_desc_test
 N=50
 fails=0
 
 export FI_PROVIDER=cxi
-cuda=${CUDA_HOME:-/usr/local/cuda}
 read -r -a cflags <<<"${CXI_TEST_CFLAGS:-}"
 gcc -O2 -Wall -o "$B" "$here/hyb_desc_test.c" "${cflags[@]}" \
-  -I"$cuda/include" -L"$cuda/lib64" -lfabric -lcudart || exit 1
+  "${gpu_cflags[@]}" -lfabric "${gpu_ldflags[@]}" || exit 1
+echo "accelerator: $1"
 echo "libfabric: $(ldd "$B" | awk '/libfabric/ {print $3}')"
 
 fail() { echo "FAIL  $*"; fails=$((fails + 1)); }
@@ -94,12 +119,12 @@ while IFS='|' read -r name envs args want; do
   else fail "$(printf '%-34s %s/post, want %s' "$name" "$got" "$want")"; fi
 done <<'EOF'
 amo-sum host|-|1 sum host valid opt|0
-amo-sum cuda|-|1 sum cuda valid opt|0
+amo-sum device|-|1 sum device valid opt|0
 amo-write host|-|1 write host valid opt|0
 famo-sum host|-|1 famo host valid opt|0
 cswap host|-|1 cswap host valid opt|0
 rma-8B host|-|1 rma8 host valid opt|0
-rma-8B cuda|-|1 rma8 cuda valid opt|0
+rma-8B device|-|1 rma8 device valid opt|0
 rma-192B host|-|1 rma192 host valid opt|0
 DMA amo-write host|FI_CXI_DISABLE_NON_INJECT_AMO_IDC=1|1 write host valid opt|0
 inject IDC amo-sum host|-|1 inj-sum host valid opt|0
@@ -107,10 +132,10 @@ inject IDC amo-write host|-|1 inj-write host valid opt|0
 inject IDC cswap host|-|1 inj-cswap host valid opt|0
 inject IDC rma-8B host|-|1 inj-rma8 host valid opt|0
 inject DMA amo-sum host|-|1 inj-sum host valid std|0
-inject DMA amo-sum cuda|-|1 inj-sum cuda valid std|0
+inject DMA amo-sum device|-|1 inj-sum device valid std|0
 inject DMA cswap host|-|1 inj-cswap host valid std|0
 inject DMA rma-8B host|-|1 inj-rma8 host valid std|0
-inject DMA rma-8B cuda|-|1 inj-rma8 cuda valid std|0
+inject DMA rma-8B device|-|1 inj-rma8 device valid std|0
 inject DMA rma-192B host|-|1 inj-rma192 host valid std|0
 inject DMA amo-write (bounce buf)|-|1 inj-write host valid std|1
 control: NULL desc|-|1 sum host null opt|1
@@ -118,6 +143,5 @@ control: hybrid off|-|0 sum host valid opt|1
 control: DMA amo-sum|FI_CXI_DISABLE_NON_INJECT_AMO_IDC=1|1 sum host valid opt|0
 EOF
 
-rm -rf "$work"
 echo "SUMMARY cxi-hybrid-mr-desc fails=$fails"
 exit $((fails > 0))
