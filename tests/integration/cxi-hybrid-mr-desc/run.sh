@@ -6,7 +6,7 @@
 #      valid/NULL/garbage/other-MR descs, IDC and DMA paths;
 #   2. FI_INJECT correctness: IDC and DMA bounce paths, with and without
 #      FI_COMPLETION, source poisoned right after the post;
-#   3. expected failures (XFAIL) of upstream v2.6.0;
+#   3. expected upstream failures, rechecked when upgrading libfabric;
 #   4. MR cache searches per post: 0 with a valid desc proves the patch is
 #      active. Without the patch these cases do 1-2 searches per post.
 # Needs one GH200 node with a CXI NIC and a GPU.
@@ -20,7 +20,8 @@ fails=0
 
 export FI_PROVIDER=cxi
 cuda=${CUDA_HOME:-/usr/local/cuda}
-gcc -O2 -Wall -o "$B" "$here/hyb_desc_test.c" ${CXI_TEST_CFLAGS:-} \
+read -r -a cflags <<<"${CXI_TEST_CFLAGS:-}"
+gcc -O2 -Wall -o "$B" "$here/hyb_desc_test.c" "${cflags[@]}" \
   -I"$cuda/include" -L"$cuda/lib64" -lfabric -lcudart || exit 1
 echo "libfabric: $(ldd "$B" | awk '/libfabric/ {print $3}')"
 
@@ -80,8 +81,9 @@ while IFS='|' read -r name envs args want; do
   [[ -z $name ]] && continue
   [[ $envs == - ]] && envs=
   read -r h op mem desc key <<<"$args"
-  s0=$(searches $envs -- "$h" "$op" "$mem" 0 "$desc" "$key")
-  s1=$(searches $envs -- "$h" "$op" "$mem" $N "$desc" "$key")
+  read -r -a env_args <<<"$envs"
+  s0=$(searches "${env_args[@]}" -- "$h" "$op" "$mem" 0 "$desc" "$key")
+  s1=$(searches "${env_args[@]}" -- "$h" "$op" "$mem" "$N" "$desc" "$key")
   if [[ $s0 =~ ^[0-9]+$ && $s1 =~ ^[0-9]+$ ]]; then
     d=$((s1 - s0))
     if (( d % N == 0 )); then got=$((d / N)); else got="~$((d / N))"; fi

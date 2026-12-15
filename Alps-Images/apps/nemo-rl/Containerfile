@@ -8,20 +8,6 @@ FROM ${BASE_IMAGE} AS uv-base
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-ARG OCI_SOURCE="unknown"
-ARG OCI_REVISION="unknown"
-ARG OCI_CREATED="unknown"
-ARG OCI_DESCRIPTION="unknown"
-ARG CSCS_ALPS_GIT_COMMIT_SHORT="unknown"
-
-LABEL org.opencontainers.image.source="${OCI_SOURCE}" \
-      org.opencontainers.image.revision="${OCI_REVISION}" \
-      org.opencontainers.image.created="${OCI_CREATED}" \
-      org.opencontainers.image.description="${OCI_DESCRIPTION}" \
-      com.cscs.alps.git.repo="${OCI_SOURCE}" \
-      com.cscs.alps.git.commit="${OCI_REVISION}" \
-      com.cscs.alps.git.commit_short="${CSCS_ALPS_GIT_COMMIT_SHORT}"
-
 COPY Alps-Images/common/package-helpers.sh /opt/alps/package-helpers.sh
 
 # System deps. libibverbs-dev is the UCCL build dependency; python3-dev is needed
@@ -533,7 +519,7 @@ RUN set -eux; \
 ARG AWSCRT_VERSION=0.36.3
 ARG NCCL4PY_VERSION=0.5.0
 # Both nccl.ep and nccl.m2n, including packaged CUDA 13 native libraries.
-# The cu13 extra pins NCCL 2.30.7, matching the base's 2.30.7-1 build.
+# The cu13 extra bundles NCCL 2.30.7; runtime must still use the Alps base's NCCL.
 ARG NCCL_EXTENSIONS_VERSION=0.1.0
 ARG TRANSFER_QUEUE_COMMIT=c51614308b68c8d7a87c9b3ef62d59e14c69bde2
 RUN set -eux; \
@@ -780,4 +766,24 @@ RUN set -eux; \
     chmod -R a+rX /opt/tests/nemo-rl; \
     find /opt/tests/nemo-rl -name '*.sh' -exec chmod a+rx {} +
 
+# Keep volatile CI metadata out of all software-build stages.
+ARG OCI_SOURCE="unknown"
+ARG OCI_REVISION="unknown"
+ARG OCI_CREATED="unknown"
+ARG OCI_DESCRIPTION="unknown"
+ARG CSCS_ALPS_GIT_COMMIT_SHORT="unknown"
+
+# Podman needs a RUN boundary to refresh cached labels after ARG-only changes.
+RUN : "${OCI_SOURCE}" "${OCI_REVISION}" "${OCI_CREATED}" \
+      "${OCI_DESCRIPTION}" "${CSCS_ALPS_GIT_COMMIT_SHORT}"
+
+LABEL org.opencontainers.image.source="${OCI_SOURCE}" \
+      org.opencontainers.image.revision="${OCI_REVISION}" \
+      org.opencontainers.image.created="${OCI_CREATED}" \
+      org.opencontainers.image.description="${OCI_DESCRIPTION}" \
+      com.cscs.alps.git.repo="${OCI_SOURCE}" \
+      com.cscs.alps.git.commit="${OCI_REVISION}" \
+      com.cscs.alps.git.commit_short="${CSCS_ALPS_GIT_COMMIT_SHORT}"
+
+# Enable the CUDA hook only after the last RUN; builders have no libcuda.so.1.
 ENV LD_PRELOAD="/usr/local/lib/python3.12/dist-packages/torch_memory_saver_hook_mode_preload_cu13.abi3.so:${LD_PRELOAD}"

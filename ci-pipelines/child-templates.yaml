@@ -17,6 +17,12 @@ include:
 # - mark-app-tested: retag tested apps to validation-marker refs
 # - publish: promote only validated images to stable/JFrog/GHCR refs
 
+# GitLab merges this partition override with the imported Clariden runner.
+# Its executor, cluster selection and other inherited settings stay unchanged.
+.container-runner-clariden-gh200:
+  variables:
+    SLURM_PARTITION: "validation"
+
 # CSCS recipes provide a GH200 builder template, but not an equivalent MI300
 # builder.
 .container-builder-cscs-mi300:
@@ -227,10 +233,11 @@ include:
   extends: [.container-runner-clariden-gh200, .child-slurm-template]
   timeout: 30m
   script:
-    - bash ci-pipelines/base-tests/cxi-hybrid-mr-desc/run.sh
+    - bash tests/integration/cxi-hybrid-mr-desc/run.sh
   variables:
     SLURM_JOB_NUM_NODES: 1
     SLURM_NTASKS: 1
+    SLURM_TIMELIMIT: '00:30:00'
 
 # CUDA base hardware/software diagnosis via vetnode.
 .child-cuda-vetnode-test-template:

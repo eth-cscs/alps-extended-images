@@ -132,7 +132,7 @@ validation_helper_paths() {
     "ci-pipelines/helpers/meta.sh" \
     "ci-pipelines/helpers/skopeo.sh" \
     "ci-pipelines/helpers/vetnode-config.yaml" \
-    "ci-pipelines/base-tests"
+    "tests/integration"
 }
 
 base_validation_hash() {

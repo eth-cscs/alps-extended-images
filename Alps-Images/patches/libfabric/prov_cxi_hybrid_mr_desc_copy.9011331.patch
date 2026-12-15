@@ -17,6 +17,8 @@ copied range, and the MD has a dev reg handle if the endpoint requires
 one. Otherwise it returns NULL, which keeps the existing internal
 mapping. Plumb the operand, compare and RMA source descs to all
 cxip_txc_copy_from_hmem() calls that copy from user buffers.
+
+Target: libfabric v2.7.0 (9011331bb34bb90b38a7aad53857df4430c5db45).
 ---
  prov/cxi/include/cxip.h    | 37 ++++++++++++++++++++++
  prov/cxi/src/cxip_atomic.c | 65 ++++++++++++++++++++++++++++++--------

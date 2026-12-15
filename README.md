@@ -14,6 +14,7 @@ This project rebuilds the relevant HPC networking stack — libfabric, NCCL/RCCL
 
 The resulting images are validated on multi-node Slurm allocations before being promoted to stable registries.
 CUDA images run on Clariden GH200; ROCm images run on Beverin MI300.
+Clariden CI tests use the `validation` Slurm partition; CUDA image builders run on Kubernetes and do not use Slurm partitions.
 
 ## Image Variants
 
@@ -60,22 +61,24 @@ CUDA app variants are available for the listed workloads; ROCm app variants are 
 The base installers use shared defaults from `common/alps-stack-versions.env`, shared build primitives from `common/install-alps-hpc-stack.sh`, plus family-specific wrappers from `NGC/` or `ROCm/`.
 They purge preinstalled generic network-stack packages/files where appropriate, then build and install the following libraries.
 Shared primitives export `LIBFABRIC_PREFIX`, `UCX_PREFIX`, `UCC_PREFIX`, `OMPI_PREFIX`, and `HWLOC_PREFIX`; shared aws-ofi plugin logic is configured by the family wrappers with CUDA or ROCm support.
+Libfabric explicitly disables the unused AWS EFA provider while retaining CXI for Slingshot.
 
 | Component | Version | Purpose |
 |-----------|---------|---------|
-| libfabric (CXI provider) | 2.6.0 | High-speed network fabric abstraction for Slingshot |
-| NCCL | 2.30.7-1 | NVIDIA collective communications (allreduce, alltoall, …) |
-| aws-ofi-nccl | 1.20.0 | Routes NCCL traffic over libfabric/OFI |
+| libfabric (CXI provider) | 2.7.0 | High-speed network fabric abstraction for Slingshot |
+| NCCL | 2.32.7-1 | NVIDIA collective communications (allreduce, alltoall, …) |
+| aws-ofi-nccl / aws-ofi-rccl | 1.23.0 | Routes NCCL/RCCL traffic over libfabric/OFI |
 | NVSHMEM | 3.6.5-0 | GPU symmetric heap memory for peer-to-peer transfers |
-| UCX | 1.20.1 | Unified Communication X transport layer |
-| UCC | 1.8.0 | Unified Collective Communications abstraction |
-| OpenMPI | 5.0.10 | MPI implementation linked against OFI and UCX |
+| UCX | 1.23.0 | Unified Communication X transport layer |
+| UCC | 1.9.0 | Unified Collective Communications abstraction |
+| OpenMPI | 5.0.11 | MPI implementation linked against OFI and UCX |
 | GDRCopy | 2.5.1 | GPU Direct RDMA copy utilities |
 | XPMEM | — | Cross-process memory regions for intra-node GPU sharing |
 | NCCL Tests | 2.18.2 | Collective benchmark suite |
 | OSU Micro-benchmarks | 7.5.2 | Point-to-point latency and bandwidth measurements |
 
 CUDA components are compiled with CUDA support and architecture-specific flags for NVIDIA Hopper (SM90/SM90a).
+NVSHMEM's Python dependencies resolve CUDA Core and bindings together within the selected CUDA major version, without downloading another CUDA toolkit.
 ROCm components keep the bundled RCCL by default, build aws-ofi-rccl against the Alps libfabric stack, and build rccl-tests for the profile's selected targets: ROCm 7.14 retains MI250/MI300 (`gfx90a`, `gfx942`); the ROCm 10.0 profile targets MI300 (`gfx942`).
 ROCm 10.0 image coverage for `gfx90a` is not established.
 RCCL rebuilds are opt-in with `ROCM_REBUILD_RCCL=1`.
@@ -119,6 +122,7 @@ NGC images assemble `common/alps-runtime.common.env`, `common/alps-runtime.nccl-
 - **CXI / libfabric**: provider selection, memory registration caching, rendezvous and RX match-mode settings
 - **NVSHMEM**: libfabric remote transport over the Cassini provider, CUDA VMM disabled
 - **OpenMPI / PMIX**: security modules, byte transfer layer restricted to supported backends
+- **ROCm hwloc**: OpenGL display discovery disabled (`HWLOC_COMPONENTS=-gl`) to avoid blocking OFI initialization on headless compute nodes
 - **CUDA**: JIT cache disabled for shared-filesystem compatibility
 
 Both shipped ROCm profiles default `NCCL_P2P_DISABLE=1` in Podman and Sarus/Enroot; the earlier runtime-specific exception was removed because the Sarus results were inconclusive.
@@ -150,6 +154,11 @@ App hashes include the accelerator variant, canonical base image ref, selected C
 Base hashes include the selected family/profile, shared stack inputs, and the complete shared patch tree recursively, so new patch directories are covered automatically.
 The root `.dockerignore` policy is also hashed.
 Tested-marker tags have the form `<canonical-tag>-tested-<validation-hash>` and are valid only when they point to the same digest as the canonical image.
+
+Hardware integration tests live under [`tests/integration/`](tests/integration/), separate from the CI-helper unit tests in `ci-pipelines/tests/`.
+The CXI test compiles its C driver inside the CUDA base image on a GH200 runner and checks operand-copy correctness and MR-cache lookups.
+The provider patch is shared by CUDA and ROCm, but this test does not cover ROCm device memory.
+Integration-test sources affect validation hashes, not image content hashes.
 
 **Build-cache policy:**
 
@@ -197,12 +206,25 @@ Valid unselected target settings do not invalidate the selected image's content 
 App tests declared with `kind: cuda-vetnode` always use the fixed CUDA runner and accept only `name` and `kind`; they cannot set `runner` or run on ROCm bases.
 Custom app tests may still select a `runner`, defaulting to the selected base's family.
 
+### Dependency updates
+
+Native GitHub Dependabot uses [`.github/dependabot.yml`](.github/dependabot.yml); no separate workflow or credentials are required.
+- GitHub Actions receive weekly version-update pull requests, with minor and patch updates grouped and major upgrades kept separate.
+- Python requirements are discovered recursively throughout the repository and receive individual security-fix pull requests; routine Python version updates are disabled.
+
+In GitHub's repository settings, enable **Dependency graph**, **Dependabot alerts**, and **Dependabot security updates**, and disable **Grouped security updates**.
+The configuration file does not change these repository settings.
+New apps with supported Python manifests need no additional configuration.
+See [GitHub's security-update documentation](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/configure-security-updates#grouping-dependabot-security-updates-into-a-single-pull-request) for the interaction between repository settings and YAML rules.
+
+Dependabot does not scan built images or update software pins in shell installers, profile files, or inline Containerfile install commands.
+Updates require review and the existing CI checks; this configuration does not enable automatic merging.
+
 ### PR reviews
 
-- The OpenCode workflow reviews same-repository and fork PRs and posts findings as a GitHub comment.
-- Reviews run only after a user with repository write access posts a new `/oc-review` comment in the PR's Conversation tab.
-- The reviewer inspects changes, then writes a tools-disabled final response in the same read-only container; a separate job publishes the review and reports failures through request reactions.
-- See the [review documentation](.github/review/README.md) for trigger rules, trusted code, review history, sandbox permissions, credentials, and image publication.
+- PR reviews use the shared [CSCS reviewer](https://github.com/eth-cscs/cscs-oc-review), called by [`.github/workflows/cscs-review.yml`](.github/workflows/cscs-review.yml).
+- Users with repository write access can request a review by posting `/cscs-review` with optional focus text as a new comment in the PR's Conversation tab.
+- See the [shared reviewer documentation](https://github.com/eth-cscs/cscs-oc-review#request-and-result-behavior) for authorization, retries, configuration, and security boundaries.
 
 ## Manual Builds
 

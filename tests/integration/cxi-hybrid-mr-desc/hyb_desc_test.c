@@ -12,7 +12,7 @@
  *   hyb_desc_test check   <hybrid>   all ops x desc modes, optimized key
  *   hyb_desc_test inject  <hybrid>   FI_INJECT: both keys, with and without
  *                                    FI_COMPLETION, source poisoned after post
- *   hyb_desc_test famo-dc <hybrid>   known v2.6.0 crash (expected failure)
+ *   hyb_desc_test famo-dc <hybrid>   upstream NULL-counter crash (expected failure)
  *   hyb_desc_test mrcache <hybrid> <[inj-]op> <host|cuda> <n> <valid|null>
  *                         [opt|std]  n posts, then a clean close, so the MR
  *                                    cache logs its stats (FI_LOG_LEVEL=info)
@@ -257,8 +257,8 @@ static struct descs descs_for(enum mem m, enum dmode d)
 
 static uint64_t check_flags(const struct op *o)
 {
-	/* Fetching AMOs with FI_DELIVERY_COMPLETE and no bound counter crash
-	 * in v2.6.0 (see famo-dc), so only force_dc adds it to them.
+	/* Fetching AMOs with FI_DELIVERY_COMPLETE and no bound counter hit the
+	 * upstream NULL-counter bug (see famo-dc); only force_dc requests it.
 	 */
 	bool dc = o->kind == K_AMO || o->kind == K_RMA || force_dc;
 
@@ -605,8 +605,8 @@ int main(int argc, char **argv)
 		return run_mrcache(argc, argv);
 
 	if (!strcmp(mode, "famo-dc")) {
-		/* Expected to crash in v2.6.0: the fetching_amo_flush path
-		 * dereferences a NULL txc->read_cntr.
+		/* The upstream fetching_amo_flush path dereferences a NULL
+		 * txc->read_cntr when no read counter is bound.
 		 */
 		char det[160];
 		enum dmode d = hybrid ? D_VALID : D_NULL;

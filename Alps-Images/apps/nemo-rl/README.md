@@ -22,6 +22,10 @@ for tools that launch them, such as the FirecREST UI.
 Run the [manual-build workflow](../../../manual-build/README.md) from the
 repository root. This workflow selects the canonical base image.
 
+Build timestamps, commit metadata and image labels are applied at the end of the final runtime stage.
+When the base image and component inputs are unchanged, metadata-only changes do not invalidate software-build layers.
+The TorchMemorySaver preload is enabled after the final `RUN` because it requires the CUDA driver library supplied at runtime.
+
 ## Runtime and additions
 
 The image keeps the base image's Torch, Triton and NumPy versions.
@@ -63,5 +67,6 @@ uv pip install --python "$SCRATCH/tmp/nemo-rl-tests/venv/bin/python" \
 ## Smoke-test scope
 
 `/opt/tests/nemo-rl/import-smoke.sh` checks GPU imports and selected packages.
+It checks the loaded NCCL library against the version recorded by the Alps base image, independently of Python wheel package versions.
 The FlashInfer test runs the cached SM90a FP16 `silu_and_mul` kernel.
 The NemoLens test exports a trace in memory.
