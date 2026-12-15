@@ -128,6 +128,7 @@ RUN set -eux; \
       setuptools-rust setuptools-scm wheel; \
     uv pip uninstall --system grpcio-tools
 
+COPY Alps-Images/apps/nemo-rl/patches/vllm/ /opt/alps/vllm-patches/
 RUN set -eux; \
     export PATH="/opt/rust/bin:${PATH}" CARGO_HOME=/tmp/cargo \
       VLLM_TARGET_DEVICE=cuda VLLM_REQUIRE_RUST_FRONTEND=1 \
@@ -141,6 +142,8 @@ RUN set -eux; \
     cd /tmp/vllm; \
     git checkout -q "${VLLM_REF}"; \
     git submodule update --init --recursive; \
+    # The Alps base supplies CUDA; optional wheel toolkits must not replace it.
+    for patch in /opt/alps/vllm-patches/*.patch; do git apply "$patch"; done; \
     cargo --version; \
     cargo metadata --no-deps --manifest-path rust/Cargo.toml --format-version 1 >/dev/null; \
     python use_existing_torch.py --prefix || python use_existing_torch.py; \
@@ -227,8 +230,9 @@ COPY Alps-Images/apps/nemo-rl/sources/package-additions.in /opt/alps/package-add
 ARG UCCL_REPO=https://github.com/uccl-project/uccl.git
 ARG UCCL_REF=18b588a048a3a3fe3d4bd60aa5678c66e284df31
 ARG NANOBIND_VERSION=3.0.1
-ARG UCCL_NVL_PEERS=4     # NVLink peers per node (GH200: 4 GPUs/node)
-ARG UCCL_CUDA_ARCH=9.0   # GH200 = Hopper (sm_90)
+# NVLink peers per GH200 node and Hopper target architecture.
+ARG UCCL_NVL_PEERS=4
+ARG UCCL_CUDA_ARCH=9.0
 # Match the Apertus2 vLLM image's ninja parallelism. Each nvcc job is
 # memory-hungry; the default (one per core, 288 here) can OOM the build.
 ARG UCCL_MAX_JOBS=8
@@ -656,7 +660,8 @@ RUN set -eux; \
 
 # ---- consolidated training stack -------------------------------------------
 COPY Alps-Images/apps/nemo-rl/sources/install-training-stack.sh /opt/alps/
-COPY Alps-Images/apps/nemo-rl/patches/ /opt/alps/training-stack-patches/
+COPY Alps-Images/apps/nemo-rl/patches/nemo-rl/ /opt/alps/training-stack-patches/nemo-rl/
+COPY Alps-Images/apps/nemo-rl/patches/megatron/ /opt/alps/training-stack-patches/megatron/
 COPY Alps-Images/apps/nemo-rl/sources/gym-client-requirements.txt /opt/alps/gym-client-requirements.txt
 # Keep the tested Python 3.12 stack; bypass Python metadata checks for these source installs.
 RUN set -eux; \
