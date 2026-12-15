@@ -1,0 +1,6 @@
+# FLA wheels and the Python dependencies of the native UCCL build.
+flash-linear-attention==0.5.2 --hash=sha256:dcf405d81f5426393b59037097aa700d0f4a841465d5028d5aa543f4502f2400
+fla-core==0.5.2 --hash=sha256:5e830c85bad3d0d34677f98ac7074d08687a3756f0f0499d95ceb96eb6920761
+intervaltree==3.2.1 --hash=sha256:a8a8381bbd35d48ceebee932c77ffc988492d22fb1d27d0ba1d74a7694eb8f0b
+nanobind==3.0.1 --hash=sha256:4b49491fe8bf483a5e0342125b8fe56237e490ba642c7e296170b8cd256a7764
+sortedcontainers==2.4.0 --hash=sha256:a163dcaede0f1c021485e957a39245190e74249897e2ae4b2aa38595db237ee0

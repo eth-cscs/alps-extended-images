@@ -1,0 +1,18 @@
+image = "jfrog.svc.cscs.ch/docker-group-csstaff/alps-images/apertus-2-megatron:alps7-dev-2ad6438fcb3dcc94f513b1733a4ccd2b" # from https://github.com/eth-cscs/alps-extended-images/pull/70
+
+mounts = ["/capstor/", "/ritom/", "/iopsstor"]
+
+writable = true
+entrypoint = true
+
+[env]
+HWLOC_COMPONENTS = "-gl"
+UCCL_EP_TRANSPORT = "cxi"
+PMIX_MCA_psec = "native"
+NCCL_PXN_DISABLE = "1"
+NCCL_CROSS_NIC = "0"
+
+[annotations]
+com.hooks.cxi.enabled = "false"
+com.hooks.aws_ofi_nccl.enabled = "false"
+com.hooks.netstack.source = "artifact"

@@ -559,6 +559,7 @@ def test_manual_build_generates_valid_rocm_app_script(tmp_path):
 
 @pytest.fixture()
 def named_app_root(tmp_path):
+    """Use synthetic app metadata, independent of the checked-in Apertus-2 recipes."""
     (tmp_path / "ci-pipelines").symlink_to(ROOT / "ci-pipelines", target_is_directory=True)
     (tmp_path / "tests").symlink_to(ROOT / "tests", target_is_directory=True)
     images = tmp_path / "Alps-Images"
@@ -822,7 +823,7 @@ def test_meta_write_app_build_env_propagates_failures(named_app_root, failure):
         ("megatron-rocm", "Containerfile.megatron.rocm", "tests/rocm"),
     ],
 )
-def test_megatron_hashes_use_the_selected_recipe_and_test_group(named_app_root, target, recipe, test_dir):
+def test_named_target_hashes_use_the_selected_recipe_and_test_group(named_app_root, target, recipe, test_dir):
     app = named_app_root / "Alps-Images/apps/apertus-2"
     targets = ("megatron-base-cuda", "megatron-cuda", "megatron-rocm")
     refs = {name: run_meta(f"app_refs apertus-2 {name}", cwd=named_app_root).stdout for name in targets}
@@ -929,6 +930,15 @@ def test_named_target_recursive_sources_exclude_transients_and_cover_dockerignor
     assert changed_source != before
     dockerignore.write_text(dockerignore.read_text() + ".pytest_cache\n")
     assert run_meta(command, cwd=named_app_root).stdout != changed_source
+
+
+def test_checkout_only_preflight_is_not_a_named_target_hash_input(named_app_root):
+    command = "app_refs apertus-2 megatron-rocm; app_validation_hash apertus-2 megatron-rocm"
+    before = run_meta(command, cwd=named_app_root).stdout
+    preflight = named_app_root / "Alps-Images/apps/apertus-2/preflight"
+    preflight.mkdir()
+    (preflight / "test_recipe.py").write_text("assert True\n")
+    assert run_meta(command, cwd=named_app_root).stdout == before
 
 
 def source_rocm(command):

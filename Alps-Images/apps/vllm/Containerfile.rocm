@@ -221,4 +221,3 @@ LABEL org.opencontainers.image.source="${OCI_SOURCE}" \
       com.cscs.alps.git.commit_short="${CSCS_ALPS_GIT_COMMIT_SHORT}"
 LABEL org.opencontainers.image.uccl.revision="${UCCL_COMMIT}" \
       org.opencontainers.image.aiter.revision="${AITER_COMMIT}"
-

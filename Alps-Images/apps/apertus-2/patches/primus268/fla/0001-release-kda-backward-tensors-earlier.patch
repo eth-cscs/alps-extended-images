@@ -1,0 +1,42 @@
+From 6c70d55a71e7fb4fca7de990015f6a3046193762
+Subject: [KDA] Release backward tensors earlier
+
+diff --git a/fla/ops/kda/chunk_bwd.py b/fla/ops/kda/chunk_bwd.py
+index fa346b1..f749ec3 100644
+--- a/fla/ops/kda/chunk_bwd.py
++++ b/fla/ops/kda/chunk_bwd.py
+@@ -498,8 +498,10 @@ def chunk_kda_bwd(
+             chunk_size=chunk_size,
+             state_v_first=state_v_first,
+         )
++        u = None
+     else:
+         w, u, qg, kg, v_new, h = kwargs["w"], kwargs["u"], kwargs["qg"], kwargs["kg"], kwargs["v_new"], kwargs["h"]
++        u = None
+         if cp_context is not None:
+             # Restore the full initial_state tensor from the compressed version.
+             # Only the first sequence's state is non-zero as it's the only one that could be cross-rank.
+@@ -553,6 +555,7 @@ def chunk_kda_bwd(
+         chunk_indices=chunk_indices,
+         state_v_first=state_v_first,
+     )
++    w, qg, kg, initial_state, dht = None, None, None, None, None
+
+     dq, dk, dv, db, dg, dAkk = chunk_kda_bwd_wy_dqkg_fused(
+         q=q,
+@@ -572,6 +575,7 @@ def chunk_kda_bwd(
+         chunk_indices=chunk_indices,
+         state_v_first=state_v_first,
+     )
++    h, v_new, dh = None, None, None
+
+     dq, dk, db, dg = chunk_kda_bwd_intra(
+         q=q,
+@@ -589,6 +593,7 @@ def chunk_kda_bwd(
+         chunk_indices=chunk_indices,
+         safe_gate=safe_gate
+     )
++    dAqk, dAkk, beta, g = None, None, None, None
+
+     # For GVA, reduce dq and dk from [B, T, HV, K] back to [B, T, H, K]
+     if HV > H:

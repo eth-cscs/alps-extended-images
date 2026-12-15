@@ -50,10 +50,20 @@ jobs:
           # Generator/schema tests use mocked digest lookups; shell-helper tests
           # use a fake skopeo executable, so no credentials or CSCS runners are needed.
           python -m py_compile ci-pipelines/helpers/generate-child-pipeline.py
-          uvx --with pyyaml pytest ci-pipelines/tests
+          # Without pip, pytest skips the checks that NVSHMEM's patched requirements
+          # upgrade the CUDA bindings without pulling in a CUDA toolkit wheel.
+          uvx --with pyyaml --with pip pytest ci-pipelines/tests
           # The RL run collector is standard library only
           python -m py_compile .github/rl-runs-collector/collect_rl_runs.py
           uvx pytest .github/rl-runs-collector/tests
+
+      - name: Image recipe preflight
+        run: |
+          # Discover only checkout-side suites; image runtime tests stay separate.
+          # Local wheel fixtures need pip, setuptools and wheel.
+          find Alps-Images -type d -name preflight -prune \
+            -exec uvx --python 3.12 --with pyyaml --with packaging --with pip --with setuptools --with wheel \
+              pytest --import-mode=importlib {} +
 
       - name: NeMo-RL blueprints
         # Checks every blueprint against its schema, profiles and catalogs, and that the committed
@@ -96,6 +106,7 @@ jobs:
           for path in [
               '.github/workflows/collect-rl-runs.yml',
               '.github/workflows/cscs-review.yml',
+              '.github/workflows/preflight.yml',
           ]:
               data = yaml.safe_load(Path(path).read_text())
               for job in data['jobs'].values():

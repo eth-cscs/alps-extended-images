@@ -101,23 +101,23 @@ def test_child_write_preserves_long_values(tmp_path, monkeypatch, gen):
     assert yaml.safe_load(generated)["long-value-job"]["variables"]["LONG_VALUE"] == long_value
 
 
-@pytest.mark.parametrize("limit", ["00:20:00", "04:00:00"])
-def test_child_write_keeps_slurm_time_limit_explicitly_string_typed(tmp_path, monkeypatch, gen, limit):
+@pytest.mark.parametrize("walltime", ["00:20:00", "00:45:00", "04:00:00", "12:34:56"])
+def test_child_write_quotes_walltimes_for_gitlab(tmp_path, monkeypatch, gen, walltime):
     output = tmp_path / "child.yaml"
     monkeypatch.setattr(gen, "OUTPUT", output)
     child = gen.Child()
-    child.add_job("time-limit-job", ".template", variables={"SLURM_TIMELIMIT": limit})
+    child.add_job("timed-job", ".template", variables={"SLURM_TIMELIMIT": walltime})
     child.write()
 
     generated = output.read_text()
-    assert yaml.safe_load(generated)["time-limit-job"]["variables"]["SLURM_TIMELIMIT"] == limit
-    # A PyYAML round trip alone misses Psych's conversion of zero-prefixed times.
-    # Quoting or an explicit string tag must prevent plain-scalar type resolution.
+    assert yaml.safe_load(generated)["timed-job"]["variables"]["SLURM_TIMELIMIT"] == walltime
+    # A PyYAML round trip alone misses GitLab's (Psych) base-60 conversion.
     scalars = [
         event for event in yaml.parse(generated)
-        if isinstance(event, yaml.events.ScalarEvent) and event.value == limit
+        if isinstance(event, yaml.events.ScalarEvent) and event.value == walltime
     ]
     assert len(scalars) == 1
+    assert scalars[0].style in {"'", '"'}
     assert not scalars[0].implicit[0]
 
 
@@ -791,3 +791,86 @@ def test_schema_current_repo_metadata_is_valid(gen, monkeypatch):
         variants = gen.app_variants_from_profile(path.parent / "profile.env")
         families = {variant: gen.app_env(path.parent.name, variant)["FAMILY"] for variant in variants}
         gen.validate_app_ci(path, variants, gen.load_yaml(path), families)
+
+
+@pytest.mark.parametrize("base_exists", [False, True])
+def test_app_waits_for_all_base_and_app_gates(monkeypatch, gen, base_exists):
+    base = base_image(FAMILY="rocm", NAME="fixture", VARIANT="1")
+    app = app_image(FAMILY="rocm", NAME="sample", VARIANT="training-rocm", BASE_IMAGE=base["CANON_IMAGE_REF"])
+    fake_registry(monkeypatch, gen, {base["CANON_IMAGE_REF"]: "sha256:existing"} if base_exists else {})
+    child = gen.Child()
+    base_gates = ("env", "rccl", "mpi")
+    app_gates = ("smoke", "distributed")
+    mark = gen.add_base(child, base, [{"name": name} for name in base_gates], valid=False)
+    tests = [{"name": name, "script": ["true"]} for name in app_gates]
+    ref = base["CANON_IMAGE_REF"]
+    gen.add_app(child, app, tests, {ref: mark}, {ref: False})
+
+    base_prefix = "base-fixture-rocm-1"
+    app_prefix = "app-sample-training-rocm"
+    assert child.data[f"build-{app_prefix}"]["variables"]["BASE_IMAGE"] == ref
+    assert child.data[f"build-{app_prefix}"]["needs"] == [mark]
+    for prefix, names, image, needs in (
+        (base_prefix, base_gates, ref, [] if base_exists else [f"build-{base_prefix}"]),
+        (app_prefix, app_gates, app["CANON_IMAGE_REF"], [f"build-{app_prefix}"]),
+    ):
+        gates = [f"test-{prefix}-{name}" for name in names]
+        marker = f"mark-{prefix}-tested"
+        assert child.data[marker]["needs"] == gates
+        assert child.data[f"publish-{prefix}"]["needs"] == [marker]
+        for gate in gates:
+            assert child.data[gate]["needs"] == needs
+            assert child.data[gate]["image"] == image
+
+
+@pytest.mark.parametrize("exists", [False, True])
+def test_rocm_benchmarks_have_independent_launches_and_required_marker_dependencies(monkeypatch, gen, exists):
+    metadata = gen.load_yaml(ROOT / "Alps-Images/ROCm/ci.yaml")
+    templates = gen.load_yaml(ROOT / "ci-pipelines/child-templates.yaml")
+    commands = {
+        "rccl": "all_reduce_perf -b 32 -e 4M -f 2 -g 1",
+        "mpi": "/usr/local/libexec/osu-micro-benchmarks/mpi/collective/osu_alltoall --type mpi_float --message-size 32:2^22:2 --full --tail-lat --accelerator rocm",
+    }
+    for variant in metadata["variants"]:
+        base = base_image(FAMILY="rocm", NAME=variant["name"], VARIANT=variant["variant"])
+        fake_registry(monkeypatch, gen, {base["CANON_IMAGE_REF"]: "sha256:existing"} if exists else {})
+        child = gen.Child()
+        mark = gen.add_base(child, base, metadata["tests"], valid=False)
+        prefix = gen.slug(f'base-{base["NAME"]}-rocm-{base["VARIANT"]}')
+        expected_tests = [f"test-{prefix}-{name}" for name in ("env", "rccl", "mpi", "cxi-hybrid-mr-desc")]
+        assert child.data[mark]["needs"] == expected_tests
+        assert child.data[f"publish-{prefix}"]["needs"] == [mark]
+        cxi = child.data[expected_tests[-1]]
+        assert cxi["image"] == base["CANON_IMAGE_REF"]
+        assert cxi["needs"] == ([] if exists else [f"build-{prefix}"])
+        assert cxi["extends"] == [".child-rocm-base-cxi-hybrid-mr-desc-test-template"]
+        cxi_template = templates[cxi["extends"][0]]
+        assert cxi_template["script"] == ["bash tests/integration/cxi-hybrid-mr-desc/run.sh rocm"]
+        cxi_shared = ".child-base-cxi-hybrid-mr-desc-test-template"
+        assert cxi_template["extends"] == [".container-runner-beverin-mi300", ".child-slurm-template", cxi_shared]
+        assert templates[cxi_shared]["variables"] == {
+            "GIT_STRATEGY": "fetch",
+            "SLURM_JOB_NUM_NODES": 1,
+            "SLURM_NTASKS": 1,
+            "SLURM_TIMELIMIT": "00:30:00",
+        }
+        for config in (cxi, cxi_template, templates[cxi_shared]):
+            assert not config.get("allow_failure", False)
+            assert config.get("when", "on_success") == "on_success"
+        for name, command in commands.items():
+            job = child.data[f"test-{prefix}-{name}"]
+            assert job["image"] == base["CANON_IMAGE_REF"]
+            assert job["needs"] == ([] if exists else [f"build-{prefix}"])
+            template = templates[job["extends"][0]]
+            assert template["stage"] == "test-base"
+            assert template["extends"] == [".container-runner-beverin-mi300", ".child-slurm-template"]
+            # Each runner script launches exactly one MPI executable, without
+            # nesting srun inside the runner's already distributed rank shells.
+            assert template["script"] == [command]
+            assert template["variables"]["SLURM_JOB_NUM_NODES"] == 2
+            assert template["variables"]["SLURM_NTASKS"] == 8
+            # Neither a benchmark failure nor a skipped benchmark may publish
+            # a tested marker through an optional edge or allow_failure policy.
+            for config in (job, template, child.data[mark], templates[".child-mark-base-tested-template"]):
+                assert not config.get("allow_failure", False)
+                assert config.get("when", "on_success") == "on_success"
