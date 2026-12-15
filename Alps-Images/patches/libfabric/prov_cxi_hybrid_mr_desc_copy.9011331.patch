@@ -29,7 +29,7 @@ diff --git a/prov/cxi/include/cxip.h b/prov/cxi/include/cxip.h
 index cd5005fea..65519d4f7 100644
 --- a/prov/cxi/include/cxip.h
 +++ b/prov/cxi/include/cxip.h
-@@ -3947,6 +3947,43 @@ cxip_txc_copy_from_hmem(struct cxip_txc *txc, struct cxip_md *hmem_md,
+@@ -3949,6 +3949,43 @@ cxip_txc_copy_from_hmem(struct cxip_txc *txc, struct cxip_md *hmem_md,
  	return FI_SUCCESS;
  }
  
