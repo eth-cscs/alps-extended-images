@@ -33,7 +33,8 @@ ENV PATH="/opt/eccodes/bin:${PATH}"
 # data: editable installation preserves Hydra configs and source launchers.
 COPY Alps-Images/apps/hiradgen/patches/hiradgen/ /opt/alps/hiradgen-patches/hiradgen/
 ARG HIRADGEN_REPO=https://github.com/MeteoSwiss/HiRAD-Gen.git
-ARG HIRADGEN_COMMIT=7e37066eb42f405e23f333cd9c4f3beb5ed22626
+# Upstream corr-diff commit dated 2026-12-15 (UTC).
+ARG HIRADGEN_COMMIT=283cffe40affdc3f654fac8365be405ed368ec3b
 RUN set -eux; \
     source /opt/alps/package-helpers.sh; \
     git init /opt/hiradgen; \

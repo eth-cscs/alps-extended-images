@@ -6,7 +6,8 @@ Training and inference require external datasets and, for inference, trained che
 
 ## Image contents and compatibility
 
-The app installs a source revision pinned in [Containerfile](Containerfile), with its weather-data, evaluation, and GRIB dependencies.
+The app installs a pinned HiRAD source revision and its weather-data, evaluation, and GRIB dependencies.
+The source pin and upstream commit date are recorded in [Containerfile](Containerfile).
 The image keeps the source under `/opt/hiradgen` and ships app validation under `/opt/tests/hiradgen`.
 The editable installation keeps upstream Hydra configuration files and shell launchers available in that source tree.
 The app retains the vendor Torch, NumPy, and pandas versions in the base Python environment; it does not add a runtime virtual environment.
