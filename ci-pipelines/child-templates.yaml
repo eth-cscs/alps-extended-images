@@ -252,6 +252,23 @@ include:
     SLURM_JOB_NUM_NODES: 2
     SLURM_NTASKS: 8
 
+# Both accelerator families run the same correctness and MR-cache assertions.
+# Keep resource limits here; family templates select the runner and GPU runtime.
+.child-base-cxi-hybrid-mr-desc-test-template:
+  stage: test-base
+  timeout: 30m
+  variables:
+    # The runner otherwise skips checkout; the script and C driver live in the repo.
+    GIT_STRATEGY: fetch
+    SLURM_JOB_NUM_NODES: 1
+    SLURM_NTASKS: 1
+    SLURM_TIMELIMIT: '00:30:00'
+
+.child-cuda-base-cxi-hybrid-mr-desc-test-template:
+  extends: [.container-runner-clariden-gh200, .child-slurm-template, .child-base-cxi-hybrid-mr-desc-test-template]
+  script:
+    - bash tests/integration/cxi-hybrid-mr-desc/run.sh cuda
+
 # CUDA base hardware/software diagnosis via vetnode.
 .child-cuda-vetnode-test-template:
   stage: test-base
@@ -399,6 +416,12 @@ include:
   variables:
     SLURM_JOB_NUM_NODES: 1
     SLURM_NTASKS: 1
+
+# ROCm uses HIP allocations and FI_HMEM_ROCR, not CUDA compatibility APIs.
+.child-rocm-base-cxi-hybrid-mr-desc-test-template:
+  extends: [.container-runner-beverin-mi300, .child-slurm-template, .child-base-cxi-hybrid-mr-desc-test-template]
+  script:
+    - bash tests/integration/cxi-hybrid-mr-desc/run.sh rocm
 
 # ROCm base multi-node RCCL and MPI smoke test.
 .child-rocm-base-collectives-test-template:

@@ -350,6 +350,7 @@ def isolated_meta_repo(tmp_path):
 
     shutil.copytree(ROOT / "Alps-Images", tmp_path / "Alps-Images", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copytree(ROOT / "ci-pipelines/helpers", tmp_path / "ci-pipelines/helpers", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(ROOT / "tests/integration", tmp_path / "tests/integration", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copy2(ROOT / "ci-pipelines/child-templates.yaml", tmp_path / "ci-pipelines")
     shutil.copy2(ROOT / ".dockerignore", tmp_path)
 
@@ -508,11 +509,17 @@ def test_meta_write_build_env_includes_validation_marker_refs(tmp_path):
     assert "OCI_CREATED=" not in app_env
 
 
-def test_meta_validation_hashes_include_helper_scripts():
-    result = run_meta("validation_helper_paths")
-    paths = result.stdout.split()
-    assert "ci-pipelines/helpers/meta.sh" in paths
-    assert "ci-pipelines/helpers/skopeo.sh" in paths
+def test_integration_tests_change_validation_but_not_image_hashes(isolated_meta_repo):
+    repo, metadata = isolated_meta_repo
+    refs = "ngc_base_refs pytorch 26.06-py3; rocm_base_refs pytorch rocm10.0-ubuntu24.04-py3.12-torch2.13"
+    validation = "base_validation_hash cuda pytorch 26.06-py3; base_validation_hash rocm pytorch rocm10.0-ubuntu24.04-py3.12-torch2.13"
+    before_refs = metadata(refs)
+    before_validation = metadata(validation).splitlines()
+    runner = repo / "tests/integration/cxi-hybrid-mr-desc/run.sh"
+    runner.write_text(runner.read_text() + "\n# Updated integration coverage.\n")
+    assert metadata(refs) == before_refs
+    after_validation = metadata(validation).splitlines()
+    assert all(before != after for before, after in zip(before_validation, after_validation, strict=True))
 
 
 def generate_manual(*args, output):
@@ -553,6 +560,7 @@ def test_manual_build_generates_valid_rocm_app_script(tmp_path):
 @pytest.fixture()
 def named_app_root(tmp_path):
     (tmp_path / "ci-pipelines").symlink_to(ROOT / "ci-pipelines", target_is_directory=True)
+    (tmp_path / "tests").symlink_to(ROOT / "tests", target_is_directory=True)
     images = tmp_path / "Alps-Images"
     images.mkdir()
     for name in ("NGC", "ROCm", "common", "patches"):

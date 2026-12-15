@@ -7,3 +7,4 @@ variants:
 tests:
   - name: env
   - name: collectives
+  - name: cxi-hybrid-mr-desc
