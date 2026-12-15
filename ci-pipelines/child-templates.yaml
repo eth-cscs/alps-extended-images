@@ -258,6 +258,8 @@ include:
   stage: test-base
   timeout: 30m
   variables:
+    # The runner otherwise skips checkout; the script and C driver live in the repo.
+    GIT_STRATEGY: fetch
     SLURM_JOB_NUM_NODES: 1
     SLURM_NTASKS: 1
     SLURM_TIMELIMIT: '00:30:00'
