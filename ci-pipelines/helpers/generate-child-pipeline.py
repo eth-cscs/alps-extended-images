@@ -224,7 +224,10 @@ class Child:
         """Write the generated child pipeline YAML."""
         if not self.jobs:
             self.add_noop()
-        OUTPUT.write_text(yaml.dump(self.data, Dumper=_ChildDumper, sort_keys=False, width=float("inf")), encoding="utf-8")
+        OUTPUT.write_text(
+            yaml.dump(self.data, Dumper=_ChildDumper, sort_keys=False, width=float("inf")),
+            encoding="utf-8",
+        )
 
 
 BASE_TEST_TEMPLATES = {

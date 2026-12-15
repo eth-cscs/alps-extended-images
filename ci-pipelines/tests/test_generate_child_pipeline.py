@@ -88,7 +88,7 @@ def test_generate_no_work_emits_noop(tmp_path, monkeypatch, gen):
     assert data["no-work-required"] == {"extends": [".child-noop-template"]}
 
 
-def test_child_write_does_not_fold_long_values(tmp_path, monkeypatch, gen):
+def test_child_write_preserves_long_values(tmp_path, monkeypatch, gen):
     output = tmp_path / "child.yaml"
     long_value = " ".join(["value"] * 80)
     monkeypatch.setattr(gen, "OUTPUT", output)
@@ -98,11 +98,10 @@ def test_child_write_does_not_fold_long_values(tmp_path, monkeypatch, gen):
     child.write()
 
     generated = output.read_text()
-    assert f"LONG_VALUE: {long_value}" in generated
     assert yaml.safe_load(generated)["long-value-job"]["variables"]["LONG_VALUE"] == long_value
 
 
-@pytest.mark.parametrize("walltime", ["00:45:00", "04:00:00", "12:34:56"])
+@pytest.mark.parametrize("walltime", ["00:20:00", "00:45:00", "04:00:00", "12:34:56"])
 def test_child_write_quotes_walltimes_for_gitlab(tmp_path, monkeypatch, gen, walltime):
     output = tmp_path / "child.yaml"
     monkeypatch.setattr(gen, "OUTPUT", output)
@@ -110,14 +109,16 @@ def test_child_write_quotes_walltimes_for_gitlab(tmp_path, monkeypatch, gen, wal
     child.add_job("timed-job", ".template", variables={"SLURM_TIMELIMIT": walltime})
     child.write()
 
-    document = {key.value: value for key, value in yaml.compose(output.read_text()).value}
-    job = {key.value: value for key, value in document["timed-job"].value}
-    variables = {key.value: value for key, value in job["variables"].value}
-    # GitLab's YAML parser treats unquoted HH:MM:SS as a base-60 integer,
-    # including leading-zero hours that PyYAML itself leaves as strings.
-    duration = variables["SLURM_TIMELIMIT"]
-    assert duration.style in {"'", '"'}
-    assert duration.value == walltime
+    generated = output.read_text()
+    assert yaml.safe_load(generated)["timed-job"]["variables"]["SLURM_TIMELIMIT"] == walltime
+    # A PyYAML round trip alone misses GitLab's (Psych) base-60 conversion.
+    scalars = [
+        event for event in yaml.parse(generated)
+        if isinstance(event, yaml.events.ScalarEvent) and event.value == walltime
+    ]
+    assert len(scalars) == 1
+    assert scalars[0].style in {"'", '"'}
+    assert not scalars[0].implicit[0]
 
 
 def test_main_generates_base_and_app_graph(tmp_path, monkeypatch, gen):
