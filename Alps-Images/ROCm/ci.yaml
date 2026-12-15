@@ -10,3 +10,4 @@ tests:
   - name: env
   - name: rccl
   - name: mpi
+  - name: cxi-hybrid-mr-desc

@@ -158,16 +158,22 @@ The generated child pipeline can contain these stages:
 6. **mark-app-tested** — creates tested-marker tags for app images that passed the current validation
 7. **publish** — promotes validated images to stable JFrog and GHCR refs while preserving stable-tag immutability rules
 
-ROCm bases declare separate `env`, `rccl`, and `mpi` validation jobs.
-Each benchmark runs in its own two-node, eight-rank job, with a separate MPI session directory.
-All three jobs must pass before the base tested marker is created; app builds and base publication depend on that marker.
-This uses one additional two-node allocation per ROCm base compared with running both benchmarks in one job.
+All ROCm bases, including Primus 26.8, declare separate `env`, `rccl`, `mpi`, and `cxi-hybrid-mr-desc` validation jobs.
+The RCCL and MPI benchmarks each run on two nodes with eight ranks and a separate MPI session directory.
+The CXI descriptor test runs on one node with one rank.
+All four jobs must pass before the base tested marker is created; app builds and base publication depend on that marker.
 
 **Image tagging strategy:** canonical image tags include deterministic content hashes, allowing the pipeline to detect unchanged inputs and skip unnecessary rebuilds.
 App hashes include the accelerator variant, canonical base image ref, selected Containerfile and profile values, declared tests and patches, source files, and copied shared helpers.
 Base hashes include the selected family/profile, shared stack inputs, and the complete shared patch tree recursively, so new patch directories are covered automatically.
 The root `.dockerignore` policy is also hashed.
 Tested-marker tags have the form `<canonical-tag>-tested-<validation-hash>` and are valid only when they point to the same digest as the canonical image.
+
+Hardware integration tests live under [`tests/integration/`](tests/integration/), separate from the CI-helper unit tests in `ci-pipelines/tests/`.
+The CXI jobs fetch the repository and compile the same C driver against CUDA on GH200 or HIP on MI300A.
+They check operand-copy correctness and MR-cache lookups for host and device memory.
+The CUDA and ROCm jobs run on Clariden and Beverin, respectively.
+Integration-test sources affect validation hashes, not image content hashes.
 
 **Build-cache policy:**
 

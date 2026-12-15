@@ -235,11 +235,13 @@ BASE_TEST_TEMPLATES = {
         "env": ".child-cuda-base-env-test-template",
         "collectives": ".child-cuda-base-collectives-test-template",
         "vetnode": ".child-cuda-vetnode-test-template",
+        "cxi-hybrid-mr-desc": ".child-cuda-base-cxi-hybrid-mr-desc-test-template",
     },
     "rocm": {
         "env": ".child-rocm-base-env-test-template",
         "rccl": ".child-rocm-base-rccl-test-template",
         "mpi": ".child-rocm-base-mpi-test-template",
+        "cxi-hybrid-mr-desc": ".child-rocm-base-cxi-hybrid-mr-desc-test-template",
     },
 }
 # Adding a new accelerator family requires registering its base test templates

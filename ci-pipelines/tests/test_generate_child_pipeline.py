@@ -475,6 +475,19 @@ def test_generate_jobs_use_expected_templates(monkeypatch, gen):
     assert child.data["publish-base-pytorch-cuda-26-06-py3"]["extends"] == [".child-publish-template"]
 
 
+def test_generate_cuda_base_cxi_hybrid_mr_desc_test(monkeypatch, gen):
+    base = base_image()
+    fake_registry(monkeypatch, gen, {})
+    child = gen.Child()
+
+    gen.add_base(child, base, [{"name": "cxi-hybrid-mr-desc"}], valid=False)
+
+    job = child.data["test-base-pytorch-cuda-26-06-py3-cxi-hybrid-mr-desc"]
+    assert job["extends"] == [".child-cuda-base-cxi-hybrid-mr-desc-test-template"]
+    assert "mark-base-pytorch-cuda-26-06-py3-tested" in child.data
+    assert job["image"] == base["CANON_IMAGE_REF"]
+
+
 def test_schema_base_rejects_empty_tests(gen):
     with pytest.raises(RuntimeError, match="tests must not be empty"):
         gen.validate_base_ci(Path("base.yaml"), {"family": "cuda", "variants": [{"name": "pytorch", "variant": "x"}], "tests": []})
@@ -824,9 +837,26 @@ def test_rocm_benchmarks_have_independent_launches_and_required_marker_dependenc
         child = gen.Child()
         mark = gen.add_base(child, base, metadata["tests"], valid=False)
         prefix = gen.slug(f'base-{base["NAME"]}-rocm-{base["VARIANT"]}')
-        expected_tests = [f"test-{prefix}-{name}" for name in ("env", "rccl", "mpi")]
+        expected_tests = [f"test-{prefix}-{name}" for name in ("env", "rccl", "mpi", "cxi-hybrid-mr-desc")]
         assert child.data[mark]["needs"] == expected_tests
         assert child.data[f"publish-{prefix}"]["needs"] == [mark]
+        cxi = child.data[expected_tests[-1]]
+        assert cxi["image"] == base["CANON_IMAGE_REF"]
+        assert cxi["needs"] == ([] if exists else [f"build-{prefix}"])
+        assert cxi["extends"] == [".child-rocm-base-cxi-hybrid-mr-desc-test-template"]
+        cxi_template = templates[cxi["extends"][0]]
+        assert cxi_template["script"] == ["bash tests/integration/cxi-hybrid-mr-desc/run.sh rocm"]
+        cxi_shared = ".child-base-cxi-hybrid-mr-desc-test-template"
+        assert cxi_template["extends"] == [".container-runner-beverin-mi300", ".child-slurm-template", cxi_shared]
+        assert templates[cxi_shared]["variables"] == {
+            "GIT_STRATEGY": "fetch",
+            "SLURM_JOB_NUM_NODES": 1,
+            "SLURM_NTASKS": 1,
+            "SLURM_TIMELIMIT": "00:30:00",
+        }
+        for config in (cxi, cxi_template, templates[cxi_shared]):
+            assert not config.get("allow_failure", False)
+            assert config.get("when", "on_success") == "on_success"
         for name, command in commands.items():
             job = child.data[f"test-{prefix}-{name}"]
             assert job["image"] == base["CANON_IMAGE_REF"]
