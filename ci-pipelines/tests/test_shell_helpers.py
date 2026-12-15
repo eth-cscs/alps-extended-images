@@ -368,6 +368,23 @@ def isolated_meta_repo(tmp_path):
     return tmp_path, metadata
 
 
+def test_ngc_profile_change_invalidates_only_selected_base(isolated_meta_repo):
+    root, metadata = isolated_meta_repo
+    selected = "ngc_base_refs pytorch 25.12-py3"
+    unrelated = "ngc_base_refs pytorch 26.07-py3"
+    before = {command: metadata(command).split() for command in (selected, unrelated)}
+    profile = root / "Alps-Images/NGC/pytorch-25.12-py3/profile.env"
+    profile.write_text('REMOVE_HPCX_DIRS="/opt/hpcx/profile-change-test"\n')
+    changed = metadata(selected).split()
+    assert len(changed) == 5
+    assert before[selected][3] != changed[3]
+    assert before[selected][0] == changed[0]
+    assert before[selected][1] != changed[1]
+    assert before[selected][2] == changed[2]
+    assert before[selected][4] == changed[4]
+    assert metadata(unrelated).split() == before[unrelated]
+
+
 @pytest.mark.parametrize(
     ("relative_path", "affected"),
     [
@@ -1679,3 +1696,33 @@ def test_rocm_hip_compiler_rejects_missing_sdk_tools(tmp_path):
     assert result.returncode != 0
     assert "No HIP C++ compiler found in ROCm SDK" in result.stderr
     assert str(tmp_path / "core" / "lib" / "llvm" / "bin") in result.stderr
+
+
+@pytest.mark.parametrize("variant", ["25.11", "26.11"])
+def test_physicsnemo_entrypoint_hook_preserves_setup_and_execs_once(tmp_path, variant):
+    hook = ROOT / "Alps-Images" / "NGC" / f"physicsnemo-{variant}" / "hooks.d" / "10-entrypoint-exec.sh"
+    target = tmp_path / "physicsnemo_env.sh"
+    # Redirect the vendor path into the fixture, then run the real hook and tools.
+    script = hook.read_text().replace(
+        'target="/opt/nvidia/physicsnemo_env.sh"', 'target="$VENDOR_ENV"',
+    )
+    environment = {"VENDOR_ENV": str(target)}
+    original = (
+        "#!/usr/bin/env bash\n"
+        "export VENDOR_SETTING=preserve\n"
+        '/opt/nvidia/nvidia_entrypoint.sh "$@"\n'
+    )
+    expected = original.replace(
+        "/opt/nvidia/nvidia_entrypoint.sh", "exec /opt/nvidia/nvidia_entrypoint.sh",
+    )
+    target.write_text(original)
+    run_bash(script, env=environment)
+    assert target.read_text() == expected
+    run_bash(script, env=environment)
+    assert target.read_text() == expected
+
+    target.unlink()
+    missing = run_bash(script, env=environment)
+    assert not target.exists()
+    assert "WARN:" in missing.stderr
+    assert str(target) in missing.stderr

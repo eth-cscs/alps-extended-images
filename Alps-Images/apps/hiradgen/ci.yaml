@@ -1,0 +1,28 @@
+tests:
+  cuda:
+    - name: vetnode
+      kind: cuda-vetnode
+    # Single-GPU training/configs, synthetic GRIB/CoverageJSON, Anemoi/Zarr and operators.
+    # smoke.sh does not validate forecast skill, private datasets, or multi-node training.
+    - name: synthetic-cuda
+      runner: cuda
+      timeout: 10m
+      script:
+        - /opt/tests/hiradgen/smoke.sh
+      variables:
+        SLURM_JOB_NUM_NODES: "1"
+        SLURM_NTASKS: "1"
+    - name: distributed-training
+      runner: cuda
+      timeout: 20m
+      script:
+        - /opt/tests/hiradgen/distributed_train.sh
+      variables:
+        SLURM_JOB_NUM_NODES: "2"
+        SLURM_NTASKS: "8"
+        # Each rank selects its node-local GPU through LOCAL_RANK.
+        SLURM_NTASKS_PER_NODE: "4"
+        SLURM_GPUS_PER_NODE: "4"
+        SLURM_TIMELIMIT: "00:20:00"
+        USE_MPI: "NO"
+        HIRAD_DISTRIBUTED_REQUIRE_OFI: "1"
