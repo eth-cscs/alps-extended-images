@@ -15,7 +15,7 @@ The two CUDA Containerfiles differ only in `VLLM_REF`, `VLLM_VERSION_OVERRIDE`, 
 Each image sets `ALPS_VLLM_APERTUS2_VERSION` to the wheel version, and the build check and smoke test assert it.
 vLLM 0.31 uses Model Runner V2 by default; set `VLLM_USE_V2_MODEL_RUNNER=0` to select V1.
 
-All targets pin UCCL to `uccl-project/uccl@1c9e39bbec2ddcd401cfe5323ee34f1fed139aac` (`main`, 2026-11-21).
+All targets pin UCCL to `uccl-project/uccl@9254733c3b69f3054b8f828c646cde2965e599a6` (`main`, 2026-12-20).
 It includes the runtime EP configuration overrides (#1056) and the CXI hybrid MR descriptor, proxy pinning, and warp quiet changes (#1137, #1139, #1143).
 It also includes the CXI teardown close order fix (#1149), which prevents a libfabric crash when the NIXL UCCL backend recreates endpoints, and the EP RDMA scratch double-free fix (#1168).
 Since #1152, EP init fails when the ranks of a group use different `Buffer` configurations, for example when `UCCL_EP_DISPATCH_CONFIG` is set on one rank only.

@@ -68,7 +68,7 @@ RUN set -eux; \
     vllm_build_end
 
 ARG UCCL_REPO="https://github.com/uccl-project/uccl.git"
-ARG UCCL_COMMIT="1c9e39bbec2ddcd401cfe5323ee34f1fed139aac"
+ARG UCCL_COMMIT="9254733c3b69f3054b8f828c646cde2965e599a6"
 ARG UCCL_NANOBIND_VERSION="3.0.1"
 ARG UCCL_NUM_LOCAL_GPUS="4"
 COPY Alps-Images/apps/vllm-apertus2/patches/rocm/uccl/ /opt/alps-uccl-patches/
