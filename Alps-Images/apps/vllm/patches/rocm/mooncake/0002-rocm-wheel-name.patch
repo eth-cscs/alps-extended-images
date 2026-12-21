@@ -1,0 +1,11 @@
+diff --git a/mooncake-wheel/pyproject.toml b/mooncake-wheel/pyproject.toml
+--- a/mooncake-wheel/pyproject.toml
++++ b/mooncake-wheel/pyproject.toml
+@@ -23,6 +23,6 @@ build-backend = "setuptools.build_meta"
+ 
+ [project]
+-name = "mooncake-transfer-engine"
++name = "mooncake-transfer-engine-rocm"
+ version = "0.3.13.post1"
+ description = "A KVCache-centric Disaggregated Architecture for large-scale LLM inference and training."
+ authors = [

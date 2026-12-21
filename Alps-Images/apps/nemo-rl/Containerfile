@@ -8,20 +8,6 @@ FROM ${BASE_IMAGE} AS uv-base
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-ARG OCI_SOURCE="unknown"
-ARG OCI_REVISION="unknown"
-ARG OCI_CREATED="unknown"
-ARG OCI_DESCRIPTION="unknown"
-ARG CSCS_ALPS_GIT_COMMIT_SHORT="unknown"
-
-LABEL org.opencontainers.image.source="${OCI_SOURCE}" \
-      org.opencontainers.image.revision="${OCI_REVISION}" \
-      org.opencontainers.image.created="${OCI_CREATED}" \
-      org.opencontainers.image.description="${OCI_DESCRIPTION}" \
-      com.cscs.alps.git.repo="${OCI_SOURCE}" \
-      com.cscs.alps.git.commit="${OCI_REVISION}" \
-      com.cscs.alps.git.commit_short="${CSCS_ALPS_GIT_COMMIT_SHORT}"
-
 COPY Alps-Images/common/package-helpers.sh /opt/alps/package-helpers.sh
 
 # System deps. libibverbs-dev is the UCCL build dependency; python3-dev is needed
@@ -142,6 +128,7 @@ RUN set -eux; \
       setuptools-rust setuptools-scm wheel; \
     uv pip uninstall --system grpcio-tools
 
+COPY Alps-Images/apps/nemo-rl/patches/vllm/ /opt/alps/vllm-patches/
 RUN set -eux; \
     export PATH="/opt/rust/bin:${PATH}" CARGO_HOME=/tmp/cargo \
       VLLM_TARGET_DEVICE=cuda VLLM_REQUIRE_RUST_FRONTEND=1 \
@@ -155,6 +142,8 @@ RUN set -eux; \
     cd /tmp/vllm; \
     git checkout -q "${VLLM_REF}"; \
     git submodule update --init --recursive; \
+    # The Alps base supplies CUDA; optional wheel toolkits must not replace it.
+    for patch in /opt/alps/vllm-patches/*.patch; do git apply "$patch"; done; \
     cargo --version; \
     cargo metadata --no-deps --manifest-path rust/Cargo.toml --format-version 1 >/dev/null; \
     python use_existing_torch.py --prefix || python use_existing_torch.py; \
@@ -241,8 +230,9 @@ COPY Alps-Images/apps/nemo-rl/sources/package-additions.in /opt/alps/package-add
 ARG UCCL_REPO=https://github.com/uccl-project/uccl.git
 ARG UCCL_REF=18b588a048a3a3fe3d4bd60aa5678c66e284df31
 ARG NANOBIND_VERSION=3.0.1
-ARG UCCL_NVL_PEERS=4     # NVLink peers per node (GH200: 4 GPUs/node)
-ARG UCCL_CUDA_ARCH=9.0   # GH200 = Hopper (sm_90)
+# NVLink peers per GH200 node and Hopper target architecture.
+ARG UCCL_NVL_PEERS=4
+ARG UCCL_CUDA_ARCH=9.0
 # Match the Apertus2 vLLM image's ninja parallelism. Each nvcc job is
 # memory-hungry; the default (one per core, 288 here) can OOM the build.
 ARG UCCL_MAX_JOBS=8
@@ -533,7 +523,7 @@ RUN set -eux; \
 ARG AWSCRT_VERSION=0.36.3
 ARG NCCL4PY_VERSION=0.5.0
 # Both nccl.ep and nccl.m2n, including packaged CUDA 13 native libraries.
-# The cu13 extra pins NCCL 2.30.7, matching the base's 2.30.7-1 build.
+# The cu13 extra bundles NCCL 2.30.7; runtime must still use the Alps base's NCCL.
 ARG NCCL_EXTENSIONS_VERSION=0.1.0
 ARG TRANSFER_QUEUE_COMMIT=c51614308b68c8d7a87c9b3ef62d59e14c69bde2
 RUN set -eux; \
@@ -670,7 +660,8 @@ RUN set -eux; \
 
 # ---- consolidated training stack -------------------------------------------
 COPY Alps-Images/apps/nemo-rl/sources/install-training-stack.sh /opt/alps/
-COPY Alps-Images/apps/nemo-rl/patches/ /opt/alps/training-stack-patches/
+COPY Alps-Images/apps/nemo-rl/patches/nemo-rl/ /opt/alps/training-stack-patches/nemo-rl/
+COPY Alps-Images/apps/nemo-rl/patches/megatron/ /opt/alps/training-stack-patches/megatron/
 COPY Alps-Images/apps/nemo-rl/sources/gym-client-requirements.txt /opt/alps/gym-client-requirements.txt
 # Keep the tested Python 3.12 stack; bypass Python metadata checks for these source installs.
 RUN set -eux; \
@@ -780,4 +771,24 @@ RUN set -eux; \
     chmod -R a+rX /opt/tests/nemo-rl; \
     find /opt/tests/nemo-rl -name '*.sh' -exec chmod a+rx {} +
 
+# Keep volatile CI metadata out of all software-build stages.
+ARG OCI_SOURCE="unknown"
+ARG OCI_REVISION="unknown"
+ARG OCI_CREATED="unknown"
+ARG OCI_DESCRIPTION="unknown"
+ARG CSCS_ALPS_GIT_COMMIT_SHORT="unknown"
+
+# Podman needs a RUN boundary to refresh cached labels after ARG-only changes.
+RUN : "${OCI_SOURCE}" "${OCI_REVISION}" "${OCI_CREATED}" \
+      "${OCI_DESCRIPTION}" "${CSCS_ALPS_GIT_COMMIT_SHORT}"
+
+LABEL org.opencontainers.image.source="${OCI_SOURCE}" \
+      org.opencontainers.image.revision="${OCI_REVISION}" \
+      org.opencontainers.image.created="${OCI_CREATED}" \
+      org.opencontainers.image.description="${OCI_DESCRIPTION}" \
+      com.cscs.alps.git.repo="${OCI_SOURCE}" \
+      com.cscs.alps.git.commit="${OCI_REVISION}" \
+      com.cscs.alps.git.commit_short="${CSCS_ALPS_GIT_COMMIT_SHORT}"
+
+# Enable the CUDA hook only after the last RUN; builders have no libcuda.so.1.
 ENV LD_PRELOAD="/usr/local/lib/python3.12/dist-packages/torch_memory_saver_hook_mode_preload_cu13.abi3.so:${LD_PRELOAD}"

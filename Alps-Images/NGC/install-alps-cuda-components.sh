@@ -45,6 +45,51 @@ build_libfabric() {
         --enable-gdrcopy-dlopen
 }
 
+# Torch preloads NCCL from nvidia/nccl by absolute path. Keep that package
+# consistent with the Debian install without breaking Python package dependencies.
+install_nccl_python_wheel() {
+    local version="${1:?NCCL version required}"
+    local cuda_major="${2:?CUDA major version required}"
+    local source_dir="${3:?NCCL source directory required}"
+    local library="${4:?installed NCCL library required}"
+    local wheel_dir
+    wheel_dir="$(mktemp -d)"
+    mkdir -p "${wheel_dir}/nvidia/nccl/lib"
+    touch "${wheel_dir}/nvidia/nccl/__init__.py"
+    ln -s "$(realpath "${library}")" "${wheel_dir}/nvidia/nccl/lib/libnccl.so.2"
+    cp -a "${source_dir}/build/include" "${wheel_dir}/nvidia/nccl/include"
+    cp "${source_dir}/LICENSE.txt" "${wheel_dir}/LICENSE.txt"
+    cat > "${wheel_dir}/pyproject.toml" <<EOF
+[build-system]
+requires = ["setuptools", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nvidia-nccl-cu${cuda_major}"
+version = "${version%%-*}+alps"
+description = "NCCL built from the Alps base image source"
+requires-python = ">=3.9"
+license-files = ["LICENSE.txt"]
+
+[tool.setuptools.packages.find]
+include = ["nvidia*"]
+
+[tool.setuptools.package-data]
+"nvidia.nccl" = ["lib/libnccl.so.2", "include/**/*"]
+EOF
+    # Isolate packaging tools from the vendor Python environment and remove them
+    # in this layer. The wheel contains the installed, stripped Debian library.
+    pip_install python3 --no-cache-dir --target "${wheel_dir}/build-tools" \
+        setuptools==80.9.0 wheel==0.45.1
+    PYTHONPATH="${wheel_dir}/build-tools${PYTHONPATH:+:${PYTHONPATH}}" \
+        python3 -m pip wheel --no-cache-dir --no-deps --no-build-isolation \
+        --config-settings="--build-option=--plat-name=linux_$(uname -m)" \
+        --wheel-dir "${wheel_dir}/dist" "${wheel_dir}"
+    PIP_BREAK_SYSTEM_PACKAGES=1 pip_install python3 --no-cache-dir --no-deps \
+        --force-reinstall "${wheel_dir}/dist/"*.whl
+    rm -rf "${wheel_dir}"
+}
+
 build_nccl_deb() {
     ensure_debian_packaging_tools
 
@@ -54,9 +99,11 @@ build_nccl_deb() {
     apply_patch_if_set "${NCCL_PATCH}"
     make -j"$(make_jobs)" pkg.debian.build CUDA_HOME="${CUDA_DIR}"
     dpkg -i build/pkg/deb/*.deb
+    install_nccl_python_wheel "${NCCL_VER}" "${CUDA_MAJOR}" "$PWD" \
+        "/usr/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)/libnccl.so.2"
     mkdir -p /opt/alps/env
     printf 'export NCCL_VERSION=%q\n' "${NCCL_VER}" >> /opt/alps/env/alps-versions.env
-    # Produces: ext-profiler/inspector/libnccl-profiler-inspector.so
+    # Standalone target: plugins/profiler/inspector/libnccl-profiler-inspector.so
     pushd plugins/profiler/inspector
     make -j"$(make_jobs)" CUDA_HOME="${CUDA_DIR}"
     install -D -m 0644 libnccl-profiler-inspector.so /usr/local/lib/libnccl-profiler-inspector.so
@@ -206,28 +253,14 @@ EOF
         if python -c 'import nvshmem.core as _' >/dev/null 2>&1; then
             echo "[nvshmem4py] already importable; skipping wheel install"
         else
-            local cp_tag mach cuda_major best req
-            local constraint_file
+            local cp_tag mach best req
 
             cp_tag="$(python -c 'import sys; print(f"cp{sys.version_info.major}{sys.version_info.minor}")')"
             mach="$(python -c 'import platform; print(platform.machine())')"
-            cuda_major="$("${CUDA_DIR}/bin/nvcc" --version | awk '
-                /release [0-9]+/ {
-                    for (i = 1; i <= NF; i++) {
-                        if ($i == "release") {
-                            gsub(",", "", $(i+1))
-                            split($(i+1), a, ".")
-                            print a[1]
-                            exit
-                        }
-                    }
-                }'
-            )"
-
             # Prefer the most specific wheel: linux_<arch> > manylinux
             best="$(
                 find "${NVSHMEM_BUILDDIR}/dist" "${NVSHMEM_PREFIX}/lib" "${NVSHMEM_PREFIX}/lib64" \
-                    -type f -name "nvshmem4py_cu${cuda_major}-*.whl" 2>/dev/null \
+                    -type f -name "nvshmem4py_cu${CUDA_MAJOR}-*.whl" 2>/dev/null \
                 | grep -E "${cp_tag}-${cp_tag}-linux_${mach}\.whl$" \
                 | sort -V | tail -n1 || true
             )"
@@ -235,80 +268,20 @@ EOF
             if [[ -z "${best}" ]]; then
                 best="$(
                     find "${NVSHMEM_BUILDDIR}/dist" "${NVSHMEM_PREFIX}/lib" "${NVSHMEM_PREFIX}/lib64" \
-                        -type f -name "nvshmem4py_cu${cuda_major}-*.whl" 2>/dev/null \
+                        -type f -name "nvshmem4py_cu${CUDA_MAJOR}-*.whl" 2>/dev/null \
                     | grep -E "${cp_tag}-${cp_tag}-.*manylinux.*_${mach}\.whl$" \
                     | sort -V | tail -n1 || true
                 )"
             fi
 
-            [[ -n "${best}" ]] || die "[nvshmem4py] no suitable wheel found (cu=${cuda_major}, cp=${cp_tag}, arch=${mach})"
+            [[ -n "${best}" ]] || die "[nvshmem4py] no suitable wheel found (cu=${CUDA_MAJOR}, cp=${cp_tag}, arch=${mach})"
 
             pip_install python --no-cache-dir --no-deps --force-reinstall "${best}"
 
-            req="${NVSHMEM_SRC_DIR}/nvshmem4py/requirements_cuda${cuda_major}.txt"
+            req="${NVSHMEM_SRC_DIR}/nvshmem4py/requirements_cuda${CUDA_MAJOR}.txt"
             [[ -f "${req}" ]] || die "nvshmem4py requirements not found: ${req}"
 
-            constraint_file="$(mktemp)"
-
-            # If cuda-pathfinder is already installed and satisfies the upstream
-            # requirement, pin it to the installed version for this install.
-            REQ_FILE="${req}" CONSTRAINT_FILE="${constraint_file}" python - <<'PY'
-import os
-import re
-from importlib.metadata import version, PackageNotFoundError
-
-try:
-    from packaging.requirements import Requirement
-except Exception:
-    raise SystemExit(0)
-
-req_file = os.environ["REQ_FILE"]
-constraint_file = os.environ["CONSTRAINT_FILE"]
-
-def norm(name: str) -> str:
-    return re.sub(r"[-_.]+", "-", name).lower()
-
-pathfinder_req = None
-with open(req_file, "r", encoding="utf-8") as f:
-    for raw in f:
-        line = raw.split("#", 1)[0].strip()
-        if not line:
-            continue
-        try:
-            req = Requirement(line)
-        except Exception:
-            continue
-        if norm(req.name) == "cuda-pathfinder":
-            pathfinder_req = req
-            break
-
-if pathfinder_req is None:
-    raise SystemExit(0)
-
-installed = None
-for candidate in ("cuda-pathfinder", "cuda.pathfinder", "cuda_pathfinder"):
-    try:
-        installed = version(candidate)
-        break
-    except PackageNotFoundError:
-        pass
-
-if installed is None:
-    raise SystemExit(0)
-
-if (not pathfinder_req.specifier) or pathfinder_req.specifier.contains(installed, prereleases=True):
-    with open(constraint_file, "w", encoding="utf-8") as out:
-        out.write(f"cuda-pathfinder=={installed}\n")
-    print(f"[nvshmem4py] pinning cuda-pathfinder to installed version: {installed}")
-PY
-
-            if [[ -s "${constraint_file}" ]]; then
-                pip_install python --no-cache-dir -c "${constraint_file}" -r "${req}"
-            else
-                pip_install python --no-cache-dir -r "${req}"
-            fi
-
-            rm -f "${constraint_file}"
+            pip_install python --no-cache-dir -r "${req}"
 
             python -c 'import nvshmem.core as _; print("nvshmem4py ok")'
         fi

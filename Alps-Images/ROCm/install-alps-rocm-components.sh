@@ -1565,13 +1565,14 @@ anchor = "add_library(rccl_common OBJECT ${HIP_COMMON_SOURCES})"
 if anchor not in src:
     sys.exit(f"rccl_common anchor not found in {path}")
 targets = os.environ["RCCL_TESTS_GPU_TARGETS"].replace(";", ",")
+# Join -x to its language so CMake cannot de-duplicate it independently.
 addition = (
     anchor
-    + f"\ntarget_compile_options(rccl_common PRIVATE -x hip --offload-arch={targets}"
+    + f"\ntarget_compile_options(rccl_common PRIVATE -xhip --offload-arch={targets}"
     + " -include /tmp/rccl-tests-force-include.h)\n"
     # Directory-level options for the *_perf executables created later: the
     # hipified sources and the common object library both need HIP mode.
-    + f"\nadd_compile_options(-x hip --offload-arch={targets}"
+    + f"\nadd_compile_options(-xhip --offload-arch={targets}"
     + " -include /tmp/rccl-tests-force-include.h)\n"
 )
 src = src.replace(anchor, addition, 1)

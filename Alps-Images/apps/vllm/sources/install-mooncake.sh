@@ -315,6 +315,10 @@ pip_install "${python_bin}" --no-cache-dir wheel
 # mooncake-wheel's pyproject.toml references a README.md that is materialized
 # next to it only for the duration of the build (upstream does the same).
 cp "${src_dir}/README.md" "${wheel_dir}/README.md"
+# These distributions own overlapping mooncake/ files. Remove both before
+# installing our wheel so newer Python facades/native modules cannot survive
+# alongside our pinned libasio.so and CXI build.
+"${python_bin}" -m pip uninstall --yes mooncake-transfer-engine mooncake-transfer-engine-rocm
 pip_install "${python_bin}" --no-cache-dir --no-build-isolation "${wheel_dir}"
 rm -f "${wheel_dir}/README.md"
 

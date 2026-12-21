@@ -17,6 +17,12 @@ include:
 # - mark-app-tested: retag tested apps to validation-marker refs
 # - publish: promote only validated images to stable/JFrog/GHCR refs
 
+# GitLab merges this partition override with the imported Clariden runner.
+# Its executor, cluster selection and other inherited settings stay unchanged.
+.container-runner-clariden-gh200:
+  variables:
+    SLURM_PARTITION: "validation"
+
 # CSCS recipes provide a GH200 builder template, but not an equivalent MI300
 # builder.
 .container-builder-cscs-mi300:
@@ -187,7 +193,7 @@ include:
       "CSCS_ALPS_GIT_COMMIT_SHORT"
     ]'
 
-# CUDA base environment variable smoke test.
+# CUDA base environment overrides and the NCCL library selected by PyTorch.
 .child-cuda-base-env-test-template:
   stage: test-base
   extends: [.container-runner-clariden-gh200, .child-slurm-template]
@@ -201,6 +207,33 @@ include:
       test "${NVSHMEM_REMOTE_TRANSPORT:-}" = "libfabric"
       test "${NVSHMEM_LIBFABRIC_PROVIDER:-}" = "cxi"
       test "${NCCL_VERSION:-}" = "dummy"
+      # Keep the intentional override above; read the build record only in this subprocess.
+      (
+        source /opt/alps/env/alps-versions.env
+        python3 - <<'PY'
+      import ctypes
+      import os
+
+      # Torch's CUDA preloader can select a vendor wheel before the system library.
+      import torch
+
+      recorded = os.environ["NCCL_VERSION"]
+      major, minor, patch = map(int, recorded.split("-", 1)[0].split("."))
+      expected = major * 10000 + minor * 100 + patch
+      library = ctypes.CDLL("libnccl.so.2")
+      library.ncclGetVersion.argtypes = [ctypes.POINTER(ctypes.c_int)]
+      library.ncclGetVersion.restype = ctypes.c_int
+      loaded = ctypes.c_int()
+      status = library.ncclGetVersion(ctypes.byref(loaded))
+      if status != 0:
+          raise RuntimeError(f"ncclGetVersion failed with status {status}")
+      if loaded.value != expected:
+          raise RuntimeError(
+              f"Torch loaded NCCL {loaded.value}, but the Alps base records {recorded}"
+          )
+      print(f"Loaded NCCL matches Alps base {recorded}: OK (Torch {torch.__version__})")
+      PY
+      )
   variables:
     SLURM_JOB_NUM_NODES: 1
     SLURM_NTASKS: 1
@@ -218,6 +251,23 @@ include:
   variables:
     SLURM_JOB_NUM_NODES: 2
     SLURM_NTASKS: 8
+
+# Both accelerator families run the same correctness and MR-cache assertions.
+# Keep resource limits here; family templates select the runner and GPU runtime.
+.child-base-cxi-hybrid-mr-desc-test-template:
+  stage: test-base
+  timeout: 30m
+  variables:
+    # The runner otherwise skips checkout; the script and C driver live in the repo.
+    GIT_STRATEGY: fetch
+    SLURM_JOB_NUM_NODES: 1
+    SLURM_NTASKS: 1
+    SLURM_TIMELIMIT: '00:30:00'
+
+.child-cuda-base-cxi-hybrid-mr-desc-test-template:
+  extends: [.container-runner-clariden-gh200, .child-slurm-template, .child-base-cxi-hybrid-mr-desc-test-template]
+  script:
+    - bash tests/integration/cxi-hybrid-mr-desc/run.sh cuda
 
 # CUDA base hardware/software diagnosis via vetnode.
 .child-cuda-vetnode-test-template:
@@ -366,6 +416,12 @@ include:
   variables:
     SLURM_JOB_NUM_NODES: 1
     SLURM_NTASKS: 1
+
+# ROCm uses HIP allocations and FI_HMEM_ROCR, not CUDA compatibility APIs.
+.child-rocm-base-cxi-hybrid-mr-desc-test-template:
+  extends: [.container-runner-beverin-mi300, .child-slurm-template, .child-base-cxi-hybrid-mr-desc-test-template]
+  script:
+    - bash tests/integration/cxi-hybrid-mr-desc/run.sh rocm
 
 # ROCm base multi-node RCCL and MPI smoke test.
 .child-rocm-base-collectives-test-template:

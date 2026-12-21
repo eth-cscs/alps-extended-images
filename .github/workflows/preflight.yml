@@ -26,7 +26,7 @@ jobs:
       should_skip: ${{ steps.skip.outputs.should_skip }}
     steps:
       - id: skip
-        uses: fkirc/skip-duplicate-actions@b974a9395958c231af965b70070979a577efa578 # v5
+        uses: fkirc/skip-duplicate-actions@68d9818f695f5790eaca026a4c1531c4985ccc4b # v5.3.3
         with:
           concurrent_skipping: same_content_newer
           skip_after_successful_duplicate: 'true'
@@ -38,12 +38,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
 
       - name: Install the latest version of uv
-        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Python and pytest
         run: |
@@ -54,12 +54,6 @@ jobs:
           # The RL run collector is standard library only
           python -m py_compile .github/rl-runs-collector/collect_rl_runs.py
           uvx pytest .github/rl-runs-collector/tests
-          # Reviewer helpers use only the standard library; no model or credentials.
-          uvx pytest .github/review/host/tests
-
-      - name: Review runtime checks
-        # Child-process fixtures only; no inference credentials or external requests.
-        run: node --test .github/review/image/test-run-review.mjs
 
       - name: NeMo-RL blueprints
         # Checks every blueprint against its schema, profiles and catalogs, and that the committed
@@ -73,7 +67,7 @@ jobs:
         run: git ls-files '*.sh' | xargs -r -n1 bash -n
 
       - name: ShellCheck
-        run: uvx --from shellcheck-py shellcheck -x ci-pipelines/helpers/meta.sh ci-pipelines/helpers/skopeo.sh manual-build/manual-build.sh .github/review/image/entrypoint.sh
+        run: uvx --from shellcheck-py shellcheck -x ci-pipelines/helpers/meta.sh ci-pipelines/helpers/skopeo.sh manual-build/manual-build.sh
 
       - name: CI YAML and embedded shell syntax
         run: |
@@ -87,7 +81,6 @@ jobs:
           for path in [
               'ci-pipelines/build-alps-extended-images.yaml',
               'ci-pipelines/build-ci-generator-image.yaml',
-              'ci-pipelines/build-opencode-review-image.yaml',
               'ci-pipelines/child-templates.yaml',
           ]:
               data = yaml.safe_load(Path(path).read_text())
@@ -99,11 +92,10 @@ jobs:
                           if isinstance(script, str):
                               subprocess.run(['bash', '-n'], input=script, text=True, check=True)
 
-          # Include the comment-triggered caller and the trusted worker.
+          # Parse local GitHub workflows and check their inline shell steps.
           for path in [
               '.github/workflows/collect-rl-runs.yml',
-              '.github/workflows/opencode-review.yml',
-              '.github/workflows/opencode-review-worker.yml',
+              '.github/workflows/cscs-review.yml',
           ]:
               data = yaml.safe_load(Path(path).read_text())
               for job in data['jobs'].values():

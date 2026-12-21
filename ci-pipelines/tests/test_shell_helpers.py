@@ -350,6 +350,7 @@ def isolated_meta_repo(tmp_path):
 
     shutil.copytree(ROOT / "Alps-Images", tmp_path / "Alps-Images", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copytree(ROOT / "ci-pipelines/helpers", tmp_path / "ci-pipelines/helpers", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(ROOT / "tests/integration", tmp_path / "tests/integration", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copy2(ROOT / "ci-pipelines/child-templates.yaml", tmp_path / "ci-pipelines")
     shutil.copy2(ROOT / ".dockerignore", tmp_path)
 
@@ -366,6 +367,23 @@ def isolated_meta_repo(tmp_path):
         return result.stdout
 
     return tmp_path, metadata
+
+
+def test_ngc_profile_change_invalidates_only_selected_base(isolated_meta_repo):
+    root, metadata = isolated_meta_repo
+    selected = "ngc_base_refs pytorch 25.12-py3"
+    unrelated = "ngc_base_refs pytorch 26.07-py3"
+    before = {command: metadata(command).split() for command in (selected, unrelated)}
+    profile = root / "Alps-Images/NGC/pytorch-25.12-py3/profile.env"
+    profile.write_text('REMOVE_HPCX_DIRS="/opt/hpcx/profile-change-test"\n')
+    changed = metadata(selected).split()
+    assert len(changed) == 5
+    assert before[selected][3] != changed[3]
+    assert before[selected][0] == changed[0]
+    assert before[selected][1] != changed[1]
+    assert before[selected][2] == changed[2]
+    assert before[selected][4] == changed[4]
+    assert metadata(unrelated).split() == before[unrelated]
 
 
 @pytest.mark.parametrize(
@@ -491,11 +509,17 @@ def test_meta_write_build_env_includes_validation_marker_refs(tmp_path):
     assert "OCI_CREATED=" not in app_env
 
 
-def test_meta_validation_hashes_include_helper_scripts():
-    result = run_meta("validation_helper_paths")
-    paths = result.stdout.split()
-    assert "ci-pipelines/helpers/meta.sh" in paths
-    assert "ci-pipelines/helpers/skopeo.sh" in paths
+def test_integration_tests_change_validation_but_not_image_hashes(isolated_meta_repo):
+    repo, metadata = isolated_meta_repo
+    refs = "ngc_base_refs pytorch 26.06-py3; rocm_base_refs pytorch rocm10.0-ubuntu24.04-py3.12-torch2.13"
+    validation = "base_validation_hash cuda pytorch 26.06-py3; base_validation_hash rocm pytorch rocm10.0-ubuntu24.04-py3.12-torch2.13"
+    before_refs = metadata(refs)
+    before_validation = metadata(validation).splitlines()
+    runner = repo / "tests/integration/cxi-hybrid-mr-desc/run.sh"
+    runner.write_text(runner.read_text() + "\n# Updated integration coverage.\n")
+    assert metadata(refs) == before_refs
+    after_validation = metadata(validation).splitlines()
+    assert all(before != after for before, after in zip(before_validation, after_validation, strict=True))
 
 
 def generate_manual(*args, output):
@@ -536,6 +560,7 @@ def test_manual_build_generates_valid_rocm_app_script(tmp_path):
 @pytest.fixture()
 def named_app_root(tmp_path):
     (tmp_path / "ci-pipelines").symlink_to(ROOT / "ci-pipelines", target_is_directory=True)
+    (tmp_path / "tests").symlink_to(ROOT / "tests", target_is_directory=True)
     images = tmp_path / "Alps-Images"
     images.mkdir()
     for name in ("NGC", "ROCm", "common", "patches"):
@@ -1214,6 +1239,46 @@ def test_rocm_714_rccl_test_sources_remain_unchanged(tmp_path):
     assert cmake.read_text() == original
 
 
+def test_rocm_rccl_test_language_survives_cmake_option_deduplication(tmp_path):
+    import shlex
+
+    if not shutil.which("cmake") or not shutil.which("c++"):
+        pytest.skip("CMake and a C++ compiler are needed")
+    source = tmp_path / "projects/rccl-tests/src"
+    source.mkdir(parents=True)
+    (source / "common.cpp").write_text("int common() { return 0; }\n")
+    (source / "perf.cpp").write_text("int main() { return 0; }\n")
+    (source / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.16)\nproject(rccl_flags LANGUAGES CXX)\n"
+        # A prior language selection must not consume the HIP override's -x.
+        "add_compile_options(-x c++)\nset(HIP_COMMON_SOURCES common.cpp)\n"
+        "add_library(rccl_common OBJECT ${HIP_COMMON_SOURCES})\n"
+        "add_executable(all_reduce_perf perf.cpp)\n"
+    )
+    # Isolate the build-only forced header without writing to shared /tmp.
+    installer = (ROOT / "Alps-Images/ROCm/install-alps-rocm-components.sh").read_text()
+    helper = tmp_path / "components.sh"
+    helper.write_text(installer.replace("/tmp/rccl-tests-force-include.h", str(tmp_path / "force-include.h")))
+    run_bash(
+        f"set -e; source {shlex.quote(str(helper))}; patch_rocm_rccl_test_sources",
+        env={"ROCM_VERSION": "10.0.0", "RCCL_TESTS_GPU_TARGETS": "gfx942", "ROCM_SYSTEMS_SRC_DIR": str(tmp_path)},
+    )
+    subprocess.run(
+        ["cmake", "-S", str(source), "-B", str(tmp_path / "build"), "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"],
+        check=True, capture_output=True, text=True,
+    )
+    commands = json.loads((tmp_path / "build/compile_commands.json").read_text())
+    assert {Path(item["file"]).name for item in commands} == {"common.cpp", "perf.cpp"}
+    for item in commands:
+        args = shlex.split(item["command"])
+        languages = [
+            args[index + 1] if arg == "-x" else arg[2:]
+            for index, arg in enumerate(args) if arg.startswith("-x")
+        ]
+        assert languages and languages[-1] == "hip", args
+        assert "--offload-arch=gfx942" in args
+
+
 def test_rocm_component_versions_come_from_source_templates(tmp_path):
     source = tmp_path / "source"
     root = tmp_path / "rocm"
@@ -1639,3 +1704,33 @@ def test_rocm_hip_compiler_rejects_missing_sdk_tools(tmp_path):
     assert result.returncode != 0
     assert "No HIP C++ compiler found in ROCm SDK" in result.stderr
     assert str(tmp_path / "core" / "lib" / "llvm" / "bin") in result.stderr
+
+
+@pytest.mark.parametrize("variant", ["25.11", "26.11"])
+def test_physicsnemo_entrypoint_hook_preserves_setup_and_execs_once(tmp_path, variant):
+    hook = ROOT / "Alps-Images" / "NGC" / f"physicsnemo-{variant}" / "hooks.d" / "10-entrypoint-exec.sh"
+    target = tmp_path / "physicsnemo_env.sh"
+    # Redirect the vendor path into the fixture, then run the real hook and tools.
+    script = hook.read_text().replace(
+        'target="/opt/nvidia/physicsnemo_env.sh"', 'target="$VENDOR_ENV"',
+    )
+    environment = {"VENDOR_ENV": str(target)}
+    original = (
+        "#!/usr/bin/env bash\n"
+        "export VENDOR_SETTING=preserve\n"
+        '/opt/nvidia/nvidia_entrypoint.sh "$@"\n'
+    )
+    expected = original.replace(
+        "/opt/nvidia/nvidia_entrypoint.sh", "exec /opt/nvidia/nvidia_entrypoint.sh",
+    )
+    target.write_text(original)
+    run_bash(script, env=environment)
+    assert target.read_text() == expected
+    run_bash(script, env=environment)
+    assert target.read_text() == expected
+
+    target.unlink()
+    missing = run_bash(script, env=environment)
+    assert not target.exists()
+    assert "WARN:" in missing.stderr
+    assert str(target) in missing.stderr

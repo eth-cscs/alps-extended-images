@@ -213,7 +213,11 @@ class Child:
         """Write the generated child pipeline YAML."""
         if not self.jobs:
             self.add_noop()
-        OUTPUT.write_text(yaml.safe_dump(self.data, sort_keys=False, width=float("inf")), encoding="utf-8")
+        # Psych (GitLab) can parse plain HH:MM:SS strings as base-60 integers.
+        OUTPUT.write_text(
+            yaml.safe_dump(self.data, sort_keys=False, width=float("inf"), default_style='"'),
+            encoding="utf-8",
+        )
 
 
 BASE_TEST_TEMPLATES = {
@@ -221,10 +225,12 @@ BASE_TEST_TEMPLATES = {
         "env": ".child-cuda-base-env-test-template",
         "collectives": ".child-cuda-base-collectives-test-template",
         "vetnode": ".child-cuda-vetnode-test-template",
+        "cxi-hybrid-mr-desc": ".child-cuda-base-cxi-hybrid-mr-desc-test-template",
     },
     "rocm": {
         "env": ".child-rocm-base-env-test-template",
         "collectives": ".child-rocm-base-collectives-test-template",
+        "cxi-hybrid-mr-desc": ".child-rocm-base-cxi-hybrid-mr-desc-test-template",
     },
 }
 # Adding a new accelerator family requires registering its base test templates
