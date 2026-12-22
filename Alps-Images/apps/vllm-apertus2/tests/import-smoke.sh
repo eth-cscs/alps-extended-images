@@ -69,6 +69,15 @@ from vllm.model_executor.models.apertus2 import _KDA_STACKED_LEAVES
 assert _KDA_STACKED_LEAVES["f_a_proj"] == ("in_proj_qkvgfab", 3)
 assert _KDA_STACKED_LEAVES["b_proj"] == ("in_proj_qkvgfab", 4)
 
+# swiss-ai/vllm#39 (0.31 only): architecture versions 0.3 and 0.4.
+if vllm_version.startswith("0.31."):
+    from vllm.model_executor.models import apertus2
+
+    assert hasattr(apertus2, "Apertus2ResidualGate")
+    assert hasattr(apertus2, "Apertus2PreAffine")
+    assert apertus2._QB_METHOD_ALIASES["marin_exact"] == "legacy"
+    assert apertus2._QB_METHOD_ALIASES["marin_histogram"] == "legacy"
+
 # apertus-common plugin: vLLM imports these modules lazily at server start.
 import importlib
 

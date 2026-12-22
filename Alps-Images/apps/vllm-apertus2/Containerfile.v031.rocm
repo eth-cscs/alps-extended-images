@@ -106,8 +106,8 @@ RUN set -eux; \
 
 # Apertus2 vLLM release tag (swiss-ai/vllm) and the wheel version it builds.
 ARG VLLM_REPO="https://github.com/swiss-ai/vllm.git"
-ARG VLLM_REF="v0.31.0+Apertus2.1"
-ARG VLLM_VERSION_OVERRIDE="0.31.0+apertus2.1"
+ARG VLLM_REF="v0.31.0+Apertus2.2"
+ARG VLLM_VERSION_OVERRIDE="0.31.0+apertus2.2"
 ENV ALPS_VLLM_APERTUS2_VERSION="${VLLM_VERSION_OVERRIDE}"
 COPY Alps-Images/apps/vllm-apertus2/patches/rocm/vllm/ /opt/alps-vllm-patches/
 RUN set -eux; \

@@ -8,10 +8,12 @@ All images preserve the base Torch stack.
 | Target | Image | Containerfile | vLLM tag | Wheel version |
 |--------|-------|---------------|----------|---------------|
 | `cuda` | `vllm-apertus2-cuda` | `Containerfile` | [`v0.28.0+Apertus2.2`](https://github.com/swiss-ai/vllm/releases/tag/v0.28.0%2BApertus2.2) | `0.28.0+apertus2.2` |
-| `v031-cuda` | `vllm-apertus2-v031-cuda` | `Containerfile.v031` | [`v0.31.0+Apertus2.1`](https://github.com/swiss-ai/vllm/releases/tag/v0.31.0%2BApertus2.1) | `0.31.0+apertus2.1` |
-| `v031-rocm` | `vllm-apertus2-v031-rocm` | `Containerfile.v031.rocm` | [`v0.31.0+Apertus2.1`](https://github.com/swiss-ai/vllm/releases/tag/v0.31.0%2BApertus2.1) | `0.31.0+apertus2.1` |
+| `v031-cuda` | `vllm-apertus2-v031-cuda` | `Containerfile.v031` | [`v0.31.0+Apertus2.2`](https://github.com/swiss-ai/vllm/releases/tag/v0.31.0%2BApertus2.2) | `0.31.0+apertus2.2` |
+| `v031-rocm` | `vllm-apertus2-v031-rocm` | `Containerfile.v031.rocm` | [`v0.31.0+Apertus2.2`](https://github.com/swiss-ai/vllm/releases/tag/v0.31.0%2BApertus2.2) | `0.31.0+apertus2.2` |
 
-The two CUDA Containerfiles differ only in `VLLM_REF`, `VLLM_VERSION_OVERRIDE`, and the `use_existing_torch.py` path (vLLM 0.31 moved it to `tools/`).
+The two CUDA Containerfiles differ only in `VLLM_REF`, `VLLM_VERSION_OVERRIDE`, the `use_existing_torch.py` path (vLLM 0.31 moved it to `tools/`), and the vLLM patch step, which only the 0.28 target has.
+`v0.31.0+Apertus2.2` adds Apertus 2 architecture versions 0.3 (`embedding_norm`) and 0.4 (`residual_gate` with `pre_affine`) from [swiss-ai/vllm#39](https://github.com/swiss-ai/vllm/pull/39).
+The 0.28 target does not support them.
 Each image sets `ALPS_VLLM_APERTUS2_VERSION` to the wheel version, and the build check and smoke test assert it.
 vLLM 0.31 uses Model Runner V2 by default; set `VLLM_USE_V2_MODEL_RUNNER=0` to select V1.
 
@@ -20,10 +22,10 @@ It includes the runtime EP configuration overrides (#1056) and the CXI hybrid MR
 It also includes the CXI teardown close order fix (#1149), which prevents a libfabric crash when the NIXL UCCL backend recreates endpoints, and the EP RDMA scratch double-free fix (#1168).
 Since #1152, EP init fails when the ranks of a group use different `Buffer` configurations, for example when `UCCL_EP_DISPATCH_CONFIG` is set on one rank only.
 
-The CUDA targets apply `patches/cuda/vllm/` to the vLLM source before the build.
+The `cuda` (vLLM 0.28) target applies `patches/cuda/vllm/` to the vLLM source before the build.
 `0001-apertus2-kda-aligned-in-proj.patch` backports [swiss-ai/vllm#35](https://github.com/swiss-ai/vllm/pull/35): it puts `f_a` before `beta` in the fused KDA input projection and pads its TP-local row to a multiple of 16, so GH200 uses sm90 GEMM kernels for it.
 Only the model file is backported; the upstream test changes are not in the image.
-The ROCm target does not apply it.
+`v0.31.0+Apertus2.2` already includes swiss-ai/vllm#35, so the 0.31 targets do not apply the patch.
 
 ## Apertus 2 chat serving
 
@@ -59,7 +61,7 @@ It applies these `git format-patch` series from `patches/rocm/` with `git apply 
 | Directory | Patches | Source |
 |-----------|---------|--------|
 | `aiter/` | MI300A XCD count and GLM-5.3 tuning tables | Same as `apps/vllm/patches/rocm/aiter` (AITER `v0.1.23`) |
-| `vllm/` | DeepEP HT CUDA-graph guard, bundled `triton_kernels`, bench cached tokens, two ROCm 10 build fixes | `apps/vllm/patches/{common,rocm}/vllm`, renumbered; all apply to `v0.31.0+Apertus2.1` |
+| `vllm/` | DeepEP HT CUDA-graph guard, bundled `triton_kernels`, bench cached tokens, two ROCm 10 build fixes | `apps/vllm/patches/{common,rocm}/vllm`, renumbered; all apply to `v0.31.0+Apertus2.2` |
 | `uccl/` | Physical-rank CXI domain selection, shared-barrier cleanup, four ROCm build fixes | `apps/vllm/patches/{common,rocm}/uccl`, renumbered |
 
 UCCL `1c9e39bb` differs from the `e22a3e8f` pin of `apps/vllm`:
