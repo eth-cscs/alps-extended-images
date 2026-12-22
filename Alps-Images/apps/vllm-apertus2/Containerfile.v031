@@ -167,9 +167,10 @@ ARG NIXL_REF="de8115ca97d3f8fb63a4988e9b4d4a038b2e0f72"
 ARG NIXL_LIBDIR="lib/aarch64-linux-gnu"
 ARG NIXL_MAX_JOBS="16"
 
+# meson 1.13 passes LDFLAGS (-Wl,-rpath) to the nvcc sanity check, and nvcc rejects them.
 RUN source /opt/alps/package-helpers.sh; \
     uv pip install --system --no-cache -c /opt/alps/base-pins.txt --upgrade \
-      build meson meson-python patchelf pybind11 pyyaml pytest \
+      build 'meson==1.12.1' meson-python patchelf pybind11 pyyaml pytest \
       'setuptools>=80.9.0' tomlkit types-PyYAML uv
 
 RUN set -eux; \
