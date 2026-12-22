@@ -1,0 +1,91 @@
+From: CSCS Alps Images <noreply@cscs.ch>
+Subject: [PATCH] apertus2: align the KDA input projection for Hopper GEMMs
+
+Backport of swiss-ai/vllm#35 (merged into apertus2/main as 04e15628e227).
+Order the fused in_proj_qkvgfab shards q, k, v, f_a, beta and zero-pad the
+TP-local row to a multiple of 16, so cuBLAS picks sm90 nvjet kernels for this
+GEMM and f_b_proj instead of sm80 align2 kernels. Only the model file is
+backported; the upstream test changes are not shipped in the image.
+---
+diff --git a/vllm/model_executor/models/apertus2.py b/vllm/model_executor/models/apertus2.py
+index 63b169bacf4c..5dde4a22063b 100644
+--- a/vllm/model_executor/models/apertus2.py
++++ b/vllm/model_executor/models/apertus2.py
+@@ -36,6 +36,7 @@
+ from vllm.model_executor.layers.logits_processor import LogitsProcessor
+ from vllm.model_executor.layers.mamba.gdn.kimi_gdn_linear_attn import (
+     KimiGatedDeltaNetAttention,
++    _KimiGDNMergedColumnParallelLinear,
+ )
+ from vllm.model_executor.layers.mamba.mamba_utils import (
+     MambaStateCopyFunc,
+@@ -581,6 +582,30 @@ def __init__(
+         )
+         super().__init__(cast(KimiLinearConfig, kimi_view), vllm_config, prefix)
+ 
++        # Put f_a before the narrow beta shard and pad the TP-local row to a multiple
++        # of 16. An unaligned row or f_a offset makes cuBLAS fall back to slow align2
++        # kernels on Hopper for this GEMM and for f_b_proj. The parent
++        # KimiGatedDeltaNetAttention already does this for the full-rank gate
++        # (use_full_rank_gate); this applies the same layout to the low-rank gate.
++        local_row = (
++            3 * self.local_projection_size + self.head_dim + self.local_num_heads
++        )
++        # Smallest padding with (local_row + in_proj_padding) % 16 == 0.
++        self.in_proj_padding = -local_row % 16
++        self.in_proj_qkvgfab = _KimiGDNMergedColumnParallelLinear(
++            self.hidden_size,
++            [self.projection_size] * 3
++            + [self.head_dim, self.num_heads]
++            + ([self.in_proj_padding * self.tp_size] if self.in_proj_padding else []),
++            replicated_shard_id=3,
++            tp_size=self.tp_size,
++            bias=False,
++            quant_config=self.quant_config,
++            prefix=f"{prefix}.in_proj_qkvgfab",
++        )
++        if self.in_proj_padding:
++            self.in_proj_qkvgfab.weight.data[-self.in_proj_padding :].zero_()
++
+         self.a_log_per_channel = getattr(config, "linear_attn_a_log_per_channel", False)
+         if not isinstance(self.a_log_per_channel, bool):
+             raise ValueError("linear_attn_a_log_per_channel must be a boolean")
+@@ -642,10 +667,14 @@ def forward(  # type: ignore[override]
+         del positions  # KDA layers carry no positional signal.
+         num_tokens = hidden_states.size(0)
+         projected, _ = self.in_proj_qkvgfab(hidden_states)
+-        mixed_qkv, beta, f_a = projected.split(
+-            [3 * self.local_projection_size, self.local_num_heads, self.head_dim],
+-            dim=-1,
+-        )
++        split_sizes = [
++            3 * self.local_projection_size,
++            self.head_dim,
++            self.local_num_heads,
++        ]
++        if self.in_proj_padding:
++            split_sizes.append(self.in_proj_padding)
++        mixed_qkv, f_a, beta = projected.split(split_sizes, dim=-1)[:3]
+         g1 = self.f_b_proj(f_a)[0].view(
+             1, num_tokens, self.local_num_heads, self.head_dim
+         )
+@@ -1078,8 +1107,8 @@ def qb_weights():
+     "q_proj": ("in_proj_qkvgfab", 0),
+     "k_proj": ("in_proj_qkvgfab", 1),
+     "v_proj": ("in_proj_qkvgfab", 2),
+-    "b_proj": ("in_proj_qkvgfab", 3),
+-    "f_a_proj": ("in_proj_qkvgfab", 4),
++    "f_a_proj": ("in_proj_qkvgfab", 3),
++    "b_proj": ("in_proj_qkvgfab", 4),
+     "q_conv1d": ("conv1d", 0),
+     "k_conv1d": ("conv1d", 1),
+     "v_conv1d": ("conv1d", 2),
+@@ -1130,7 +1159,7 @@ class Apertus2KDAForCausalLM(Apertus2ForCausalLM, HasInnerState, IsHybrid):
+         # q/k/v_proj appear in both qkv_proj and in_proj_qkvgfab; the two are
+         # told apart by layer index in load_weights. Unquantized BF16 (all
+         # this model supports) never consults this mapping.
+-        "in_proj_qkvgfab": ["q_proj", "k_proj", "v_proj", "b_proj", "f_a_proj"],
++        "in_proj_qkvgfab": ["q_proj", "k_proj", "v_proj", "f_a_proj", "b_proj"],
+         "conv1d": ["q_conv1d", "k_conv1d", "v_conv1d"],
+     }
+ 

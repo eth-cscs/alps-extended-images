@@ -1,0 +1,41 @@
+From: CSCS Alps Images <noreply@cscs.ch>
+Subject: [PATCH] vllm: import the delta models from their vLLM 0.31 module
+
+vLLM 0.31 moved DeltaMessage, DeltaToolCall, DeltaFunctionCall and
+FunctionCall from vllm.entrypoints.openai.engine.protocol to
+vllm.entrypoints.generate.base.protocol. Without this, --reasoning-parser
+apertus2 fails to import the plugin's parser module. Fall back to the old
+module for vLLM 0.28.
+---
+diff --git a/src/apertus_common/vllm/_parser.py b/src/apertus_common/vllm/_parser.py
+index 0b9d8df..1845792 100644
+--- a/src/apertus_common/vllm/_parser.py
++++ b/src/apertus_common/vllm/_parser.py
+@@ -32,12 +32,21 @@ from dataclasses import dataclass, field
+ from typing import TYPE_CHECKING, Any, NoReturn
+ 
+ from vllm.entrypoints.chat_utils import make_tool_call_id
+-from vllm.entrypoints.openai.engine.protocol import (
+-    DeltaFunctionCall,
+-    DeltaMessage,
+-    DeltaToolCall,
+-    FunctionCall,
+-)
++
++try:  # vLLM 0.31 moved the OpenAI delta models out of openai.engine.
++    from vllm.entrypoints.generate.base.protocol import (
++        DeltaFunctionCall,
++        DeltaMessage,
++        DeltaToolCall,
++        FunctionCall,
++    )
++except ImportError:  # vLLM 0.28
++    from vllm.entrypoints.openai.engine.protocol import (
++        DeltaFunctionCall,
++        DeltaMessage,
++        DeltaToolCall,
++        FunctionCall,
++    )
+ from vllm.parser.engine.adapters import (
+     ParserEngineReasoningAdapter,
+     ParserEngineToolAdapter,
