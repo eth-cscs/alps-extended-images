@@ -239,11 +239,9 @@ Training reward is not validation accuracy.
 
 ## Source revisions
 
-The image installs the fixed revisions in
-[`install-training-stack.sh`](../sources/install-training-stack.sh), including NeMo PRs
-5, 1, 6, 7 and 9, the PR 8 cache fix, and the tested upstream PR 2517 revision.
-The [NeMo patches](../patches/nemo-rl/) and [Core patches](../patches/megatron/)
-are applied when building the image, not when launching a job. NeMo-RL, Core,
+The image installs the fixed revisions in [`install-training-stack.sh`](../sources/install-training-stack.sh): upstream NVIDIA-NeMo/RL at 4ffad65bf, which includes PR 2517 and the Single Controller with reward shaping (PR 4882).
+The swiss-ai fork PRs 5, 1 (which carries 6 and 7), 8 and 9 are rebased onto it as [NeMo PR patches](../patches/nemo-rl-prs/).
+These, the [NeMo patches](../patches/nemo-rl/) and the [Core patches](../patches/megatron/) are applied when building the image, not when launching a job. NeMo-RL, Core,
 Bridge and the Gym client are already installed; normal runs need no runtime
 Git access or package installation.
 

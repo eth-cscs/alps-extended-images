@@ -1,8 +1,8 @@
 diff --git a/requirements/cuda.txt b/requirements/cuda.txt
 --- a/requirements/cuda.txt
 +++ b/requirements/cuda.txt
-@@ -34,2 +34,3 @@
+@@ -35,2 +35,3 @@
  # Humming kernels for quantization gemm
--humming-kernels[cu13]==0.1.12
+-humming-kernels[cu13]==0.1.16
 +# Use the toolkit supplied by the Alps base, not an additional CUDA wheel stack.
-+humming-kernels==0.1.12
++humming-kernels==0.1.16

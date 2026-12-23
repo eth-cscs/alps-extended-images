@@ -1,0 +1,47 @@
+From 27fc947496907494d3546f54649030cecf020e8a Mon Sep 17 00:00:00 2001
+From: Andres Nowak <andresnowak52@gmail.com>
+Date: Tue, 20 Oct 2026 16:03:17 +0200
+Subject: [PATCH] fix(grpo): log reward and advantage histograms in async mode
+
+Reuse the existing synchronous histogram helper after async advantage calculation. Compute the per-prompt baseline with the configured leave-one-out setting and use the async step counter and rollout metrics, before advantage penalties or clipping.
+
+swiss-ai/Nemo-RL #9 (head 1abfe7fff), on NVIDIA-NeMo/RL 4ffad65bf.
+
+Signed-off-by: Andres Nowak <andresnowak52@gmail.com>
+---
+ nemo_rl/algorithms/grpo.py | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/nemo_rl/algorithms/grpo.py b/nemo_rl/algorithms/grpo.py
+index cb0094cb3..6b4572bac 100644
+--- a/nemo_rl/algorithms/grpo.py
++++ b/nemo_rl/algorithms/grpo.py
+@@ -6181,6 +6181,25 @@ def async_grpo_train(
+                         generation_logprobs=train_data["generation_logprobs"],
+                         sample_mask=train_data["sample_mask"],
+                     )
++
++                    # Compute baseline for logging and log histogram
++                    baseline_for_log, _, _ = calculate_baseline_and_std_per_prompt(
++                        prompt_ids_for_adv,
++                        rewards,
++                        torch.ones_like(rewards),
++                        leave_one_out_baseline=(
++                            master_config.grpo.adv_estimator.use_leave_one_out_baseline
++                        ),
++                    )
++                    _log_mixed_rewards_and_advantages_information(
++                        logger=logger,
++                        total_steps=step,
++                        metrics=rollout_metrics,
++                        baseline=baseline_for_log.detach().float().cpu(),
++                        advantages=train_data["advantages"].detach().float().cpu(),
++                    )
++                    del baseline_for_log
++
+                     if (
+                         hasattr(adv_estimator, "last_metrics")
+                         and adv_estimator.last_metrics
+-- 
+2.39.3 (Apple Git-146)
+

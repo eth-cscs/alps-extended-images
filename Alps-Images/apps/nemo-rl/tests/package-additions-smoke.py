@@ -18,7 +18,8 @@ PACKAGES = {
     "cupy-cuda13x": ("cupy", "14.2.0"),
     "fastokens": ("fastokens", "0.3.2"),
     "fast-hadamard-transform": ("fast_hadamard_transform", "1.1.0"),
-    "flashinfer-jit-cache": ("flashinfer_jit_cache", "0.6.16.post3"),
+    "flashinfer-jit-cache": ("flashinfer_jit_cache", "0.7.0.post1"),
+    "flashinfer-jit-cache-sm90a": ("flashinfer_jit_cache.providers.sm90a", "0.7.0.post1"),
     "Flask-RESTful": ("flask_restful", "0.3.10"),
     "leptonai": ("leptonai.api.v1.types.affinity", "0.26.6"),
     "nemo-lens": ("nemo.lens", "0.1.0"),
@@ -144,9 +145,10 @@ print("TorchMemorySaver default preload pause/resume PASS")
 import flashinfer as fi
 import flashinfer_jit_cache as fi_cache
 
-cache_module = (
-    pathlib.Path(fi_cache.get_jit_cache_dir()) / "silu_and_mul" / "silu_and_mul.so"
-)
+# FlashInfer 0.7: the shim finds the SM90a provider wheel, which holds the modules.
+(cache_provider,) = fi_cache.get_jit_cache_providers()
+assert cache_provider.provider_id == "sm90a", cache_provider
+cache_module = cache_provider.jit_cache_dir / "silu_and_mul" / "silu_and_mul.so"
 assert cache_module.is_file(), cache_module
 cache_x = torch.randn((4, 16), device="cuda", dtype=torch.float16).contiguous()
 cache_y = fi.silu_and_mul(cache_x)
