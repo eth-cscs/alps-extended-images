@@ -58,6 +58,8 @@ Smaller builders should reduce `MAX_JOBS` and `NVCC_THREADS` with build-argument
 
 The two-node CUDA and ROCm CI tests import both UCCL modules, construct a low-latency UCCL-EP buffer across eight GPUs, and verify an identity dispatch/combine round trip.
 This exercises CXI endpoint setup, GPU-memory registration, and the UCCL data path in addition to the Ray NCCL/RCCL all-reduce.
+The head creates a job-scoped authentication token with mode `0600` in the shared run directory before starting Ray.
+All nodes and the driver use that token through `RAY_AUTH_TOKEN_PATH`; the head removes it during cleanup.
 
 The ROCm variant keeps a GPU-less-safe build-time smoke check: `import vllm` runs the platform probe and the module-level GCN-arch query, which initializes CUDA and fails on build containers without a visible GPU.
 The build only imports torch and locates the vLLM package via `importlib.util.find_spec`; the real ROCm `import vllm` coverage lives in the `ray-rccl-uccl-ep` test job.

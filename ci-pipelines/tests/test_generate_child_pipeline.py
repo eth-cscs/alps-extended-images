@@ -88,7 +88,7 @@ def test_generate_no_work_emits_noop(tmp_path, monkeypatch, gen):
     assert data["no-work-required"] == {"extends": [".child-noop-template"]}
 
 
-def test_child_write_does_not_fold_long_values(tmp_path, monkeypatch, gen):
+def test_child_write_preserves_long_values(tmp_path, monkeypatch, gen):
     output = tmp_path / "child.yaml"
     long_value = " ".join(["value"] * 80)
     monkeypatch.setattr(gen, "OUTPUT", output)
@@ -98,8 +98,27 @@ def test_child_write_does_not_fold_long_values(tmp_path, monkeypatch, gen):
     child.write()
 
     generated = output.read_text()
-    assert f"LONG_VALUE: {long_value}" in generated
     assert yaml.safe_load(generated)["long-value-job"]["variables"]["LONG_VALUE"] == long_value
+
+
+@pytest.mark.parametrize("limit", ["00:20:00", "04:00:00"])
+def test_child_write_keeps_slurm_time_limit_explicitly_string_typed(tmp_path, monkeypatch, gen, limit):
+    output = tmp_path / "child.yaml"
+    monkeypatch.setattr(gen, "OUTPUT", output)
+    child = gen.Child()
+    child.add_job("time-limit-job", ".template", variables={"SLURM_TIMELIMIT": limit})
+    child.write()
+
+    generated = output.read_text()
+    assert yaml.safe_load(generated)["time-limit-job"]["variables"]["SLURM_TIMELIMIT"] == limit
+    # A PyYAML round trip alone misses Psych's conversion of zero-prefixed times.
+    # Quoting or an explicit string tag must prevent plain-scalar type resolution.
+    scalars = [
+        event for event in yaml.parse(generated)
+        if isinstance(event, yaml.events.ScalarEvent) and event.value == limit
+    ]
+    assert len(scalars) == 1
+    assert not scalars[0].implicit[0]
 
 
 def test_main_generates_base_and_app_graph(tmp_path, monkeypatch, gen):
@@ -454,6 +473,19 @@ def test_generate_jobs_use_expected_templates(monkeypatch, gen):
     assert child.data["test-base-pytorch-cuda-26-06-py3-env"]["extends"] == [".child-cuda-base-env-test-template"]
     assert child.data["mark-base-pytorch-cuda-26-06-py3-tested"]["extends"] == [".child-mark-base-tested-template"]
     assert child.data["publish-base-pytorch-cuda-26-06-py3"]["extends"] == [".child-publish-template"]
+
+
+def test_generate_cuda_base_cxi_hybrid_mr_desc_test(monkeypatch, gen):
+    base = base_image()
+    fake_registry(monkeypatch, gen, {})
+    child = gen.Child()
+
+    gen.add_base(child, base, [{"name": "cxi-hybrid-mr-desc"}], valid=False)
+
+    job = child.data["test-base-pytorch-cuda-26-06-py3-cxi-hybrid-mr-desc"]
+    assert job["extends"] == [".child-cuda-base-cxi-hybrid-mr-desc-test-template"]
+    assert "mark-base-pytorch-cuda-26-06-py3-tested" in child.data
+    assert job["image"] == base["CANON_IMAGE_REF"]
 
 
 def test_schema_base_rejects_empty_tests(gen):

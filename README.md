@@ -21,6 +21,8 @@ Clariden CI tests use the `validation` Slurm partition; CUDA image builders run 
 ### CUDA Base Images
 
 Each variant corresponds to an NGC CUDA container extended with the Alps HPC stack:
+The CUDA bases install Debian NCCL packages and a matching `nvidia-nccl-cu<major>` Python wheel from the same source, so Python preloaders cannot select an older vendor library.
+The CUDA base environment test imports Torch before checking the loaded NCCL version against `/opt/alps/env/alps-versions.env`.
 
 | Image | NGC Base | Use Case |
 |---------|----------|----------|
@@ -32,6 +34,7 @@ Each variant corresponds to an NGC CUDA container extended with the Alps HPC sta
 | `nemo-cuda:25.11.01-alps7-dev`     | `nvcr.io/nvidia/nemo:25.11.01`                 | Speech & language model training  |
 | `nemo-cuda:26.02-alps7-dev`        | `nvcr.io/nvidia/nemo:26.02`                    | Speech & language model training  |
 | `physicsnemo-cuda:25.11-alps7-dev` | `nvcr.io/nvidia/physicsnemo/physicsnemo:25.11` | Physics-informed neural networks  |
+| `physicsnemo-cuda:26.11-alps7-dev` | `nvcr.io/nvidia/physicsnemo/physicsnemo:26.11` | Physics-informed neural networks and HiRAD-Gen on GH200 |
 
 ### ROCm Base Images
 
@@ -52,13 +55,15 @@ CUDA app variants are available for the listed workloads; ROCm app variants are 
 | `apertus-1p5-cuda:alps7-dev` | `pytorch-cuda:26.02-py3` | Megatron-LM distributed LLM pretraining |
 | `apertus-2-cuda:alps7-dev`   | `pytorch-cuda:26.02-py3` | Multi-model ML benchmark suite (pplx-garden, DeepEP, quack-kernels) |
 | `sfttrainer-cuda:alps7-dev`  | `pytorch-cuda:26.02-py3` | Supervised fine-tuning trainer image |
-| `verl-cuda:alps7-dev`        | `pytorch-cuda:26.02-py3` | VeRL reinforcement learning workloads |
+| `verl-cuda:alps7-dev`        | `pytorch-cuda:26.02-py3` | [VeRL](Alps-Images/apps/verl/README.md) reinforcement learning workloads |
 | `vllm-cuda:alps7-dev`        | `pytorch-cuda:26.07-py3` | vLLM serving workloads built from source (v0.31.0, Torch 2.13 stable-libtorch APIs), with UCCL-EP and Mooncake CXI KV transfer over Slingshot CXI |
 | `vllm-rocm:alps7-dev`        | `pytorch-rocm:rocm10.0-ubuntu24.04-py3.12-torch2.13` | vLLM serving workloads built from source for ROCm/MI300 (v0.31.0), with AITER, UCCL-EP, and Mooncake CXI KV transfer over Slingshot CXI |
+| `hiradgen-cuda:alps7-dev` | `physicsnemo-cuda:26.11` | [HiRAD-Gen](Alps-Images/apps/hiradgen/README.md) atmospheric downscaling with regression and diffusion models on GH200 |
 
 ## HPC Stack Components
 
 The base installers use shared defaults from `common/alps-stack-versions.env`, shared build primitives from `common/install-alps-hpc-stack.sh`, plus family-specific wrappers from `NGC/` or `ROCm/`.
+The CUDA installer detects the selected toolkit's major version once with `nvcc` and reuses it for NCCL and NVSHMEM Python wheels.
 They purge preinstalled generic network-stack packages/files where appropriate, then build and install the following libraries.
 Shared primitives export `LIBFABRIC_PREFIX`, `UCX_PREFIX`, `UCC_PREFIX`, `OMPI_PREFIX`, and `HWLOC_PREFIX`; shared aws-ofi plugin logic is configured by the family wrappers with CUDA or ROCm support.
 Libfabric explicitly disables the unused AWS EFA provider while retaining CXI for Slingshot.
@@ -155,6 +160,12 @@ Base hashes include the selected family/profile, shared stack inputs, and the co
 The root `.dockerignore` policy is also hashed.
 Tested-marker tags have the form `<canonical-tag>-tested-<validation-hash>` and are valid only when they point to the same digest as the canonical image.
 
+Hardware integration tests live under [`tests/integration/`](tests/integration/), separate from the CI-helper unit tests in `ci-pipelines/tests/`.
+The CXI jobs fetch the repository and compile the same C driver against CUDA on GH200 or HIP on MI300A.
+They check operand-copy correctness and MR-cache lookups for host and device memory.
+The CUDA and ROCm jobs run on Clariden and Beverin, respectively.
+Integration-test sources affect validation hashes, not image content hashes.
+
 **Build-cache policy:**
 
 - OCI timestamps and commit metadata are applied after software installation in every base and app image.
@@ -200,6 +211,20 @@ Valid unselected target settings do not invalidate the selected image's content 
 
 App tests declared with `kind: cuda-vetnode` always use the fixed CUDA runner and accept only `name` and `kind`; they cannot set `runner` or run on ROCm bases.
 Custom app tests may still select a `runner`, defaulting to the selected base's family.
+
+### Dependency updates
+
+Native GitHub Dependabot uses [`.github/dependabot.yml`](.github/dependabot.yml); no separate workflow or credentials are required.
+- GitHub Actions receive weekly version-update pull requests, with minor and patch updates grouped and major upgrades kept separate.
+- Python requirements are discovered recursively throughout the repository and receive individual security-fix pull requests; routine Python version updates are disabled.
+
+In GitHub's repository settings, enable **Dependency graph**, **Dependabot alerts**, and **Dependabot security updates**, and disable **Grouped security updates**.
+The configuration file does not change these repository settings.
+New apps with supported Python manifests need no additional configuration.
+See [GitHub's security-update documentation](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/configure-security-updates#grouping-dependabot-security-updates-into-a-single-pull-request) for the interaction between repository settings and YAML rules.
+
+Dependabot does not scan built images or update software pins in shell installers, profile files, or inline Containerfile install commands.
+Updates require review and the existing CI checks; this configuration does not enable automatic merging.
 
 ### PR reviews
 
